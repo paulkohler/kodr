@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
@@ -152,7 +152,9 @@ describe('kodr-shell command assembly', () => {
     const { out, workspace } = dryRun(['run', 'x']);
     const wsName = workspace.split('/').pop();
     assert.match(out, new RegExp(`--cwd /sandbox/${wsName}`));
-    assert.match(out, /\/sandbox\/kodr2\/bin\/kodr\.mjs/);
+    // The checkout folder can be named anything, so derive it.
+    const kodrBin = `/sandbox/${basename(REPO)}/bin/kodr.mjs`;
+    assert.ok(out.includes(kodrBin), `expected ${kodrBin} in:\n${out}`);
   });
 
   it('injects --cwd unless the caller passes one', () => {
