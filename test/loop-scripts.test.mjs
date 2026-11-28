@@ -20,8 +20,6 @@ import { readdirSync } from 'node:fs';
 import { afterEach, before, describe, it } from 'node:test';
 
 import {
-  LOOP_SH,
-  PHASED_LOOP_SH,
   allCommittedFiles,
   bashTooOld,
   checkGoalContract,
@@ -34,6 +32,8 @@ import {
   goalMet,
   goalUnmet,
   jqMissing,
+  LOOP_SH,
+  PHASED_LOOP_SH,
   readRepoFile,
   repoFileExists,
   runGreen,

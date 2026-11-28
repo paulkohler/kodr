@@ -142,9 +142,16 @@ export function renderFrame(state, size, now = Date.now()) {
   const lines = new Array(rows).fill('');
   lines[0] = truncateAnsi(headerLine(state, now), cols);
 
-  const sepRow = rows - 3;
-  const inputRow = rows - 2;
-  const hintRow = rows - 1;
+  // Header, separator, input, and at least one scrollback row are fixed; the
+  // hint area may take the rest, up to the suggestion cap.
+  const maxHintRows = Math.max(
+    Math.min(state.maxSuggestionRows || 1, rows - 4),
+    1,
+  );
+  const hints = hintLines(state, cols, maxHintRows);
+  const hintRow = rows - hints.length;
+  const inputRow = hintRow - 1;
+  const sepRow = inputRow - 1;
   const scrollHeight = Math.max(sepRow - 1, 1);
 
   const view = scrollbackView(state, cols, scrollHeight);
@@ -167,7 +174,9 @@ export function renderFrame(state, size, now = Date.now()) {
     );
   }
   lines[inputRow] = truncateAnsi(inputLine(state), cols);
-  lines[hintRow] = truncateAnsi(hintLine(state, cols), cols);
+  for (let i = 0; i < hints.length; i += 1) {
+    lines[hintRow + i] = truncateAnsi(hints[i], cols);
+  }
 
   // A trailing RESET per row stops an unclosed color (e.g. a wrapped colored
   // line) from bleeding into the next row.
@@ -303,47 +312,76 @@ function inputLine(state) {
   return `${CYAN}›${RESET} ${before}${REVERSE}${at}${RESET}${after}`;
 }
 
-function hintLine(state, cols) {
+// The hint area's rows, bottom of the frame. One row, except while slash
+// suggestions overflow it: then up to maxRows (see suggestionRows).
+function hintLines(state, cols, maxRows) {
   if (state.approval) {
-    return `${DIM}y: run · n: skip${RESET}`;
+    return [`${DIM}y: run · n: skip${RESET}`];
   }
   // After a first Ctrl-C, prompt for the confirming second press (see
   // specs/tui.yaml) -- ahead of the autocomplete, so the warning is never
   // hidden by a half-typed command.
   if (state.quitPending) {
-    return `${YELLOW}press ctrl-c again to quit${RESET}`;
+    return [`${YELLOW}press ctrl-c again to quit${RESET}`];
   }
-  // While a slash command is being typed, the hint row turns into a live
-  // autocomplete: the primary command names still matching the prefix, narrowing
-  // as more is typed (see specs/tui-slash-commands.yaml). Falls back to the
-  // static hint once the input isn't a partial command (or matches nothing).
-  const matches = matchCommands(state.input);
+  // While a slash command is being typed, the hint area turns into a live
+  // autocomplete: the primary command names, then the skill names, still
+  // matching the prefix, narrowing as more is typed (see
+  // specs/tui-slash-commands.yaml). Falls back to the static hint once the
+  // input isn't a partial command (or matches nothing).
+  const matches = matchCommands(state.input, state.skills);
   if (matches.length > 0) {
-    return suggestionLine(matches, cols);
+    return suggestionRows(matches, cols, maxRows);
   }
-  return `${DIM}enter: send · wheel/pgup: scroll · /help: commands · ctrl-c: quit${RESET}`;
+  return [
+    `${DIM}enter: send · wheel/pgup: scroll · /help: commands · ctrl-c: quit${RESET}`,
+  ];
 }
 
-// Join `/name` suggestions with the same ` · ` the static hint uses, fitting to
-// one row: if they don't all fit, show as many as do and cap with ` …`.
-function suggestionLine(names, cols) {
+// Lay `/name` suggestions out with the same ` · ` the static hint uses,
+// wrapping onto further rows as needed. Past maxRows, the last row is refit to
+// leave room for a trailing ` …`.
+function suggestionRows(names, cols, maxRows) {
   const sep = ' · ';
-  const pieces = names.map((name) => `/${name}`);
-  const full = pieces.join(sep);
-  if (full.length <= cols) {
-    return `${DIM}${full}${RESET}`;
+  const packed = packRows(
+    names.map((name) => `/${name}`),
+    cols,
+    sep,
+  );
+  if (packed.length <= maxRows) {
+    return packed.map((row) => `${DIM}${row.join(sep)}${RESET}`);
   }
   const ellipsis = ' …';
-  const budget = cols - ellipsis.length;
-  const shown = [];
-  let width = 0;
+  const kept = packed.slice(0, maxRows);
+  const last = packRows(kept[maxRows - 1], cols - ellipsis.length, sep)[0];
+  kept[maxRows - 1] = last;
+  const rows = kept.map((row) => `${DIM}${row.join(sep)}`);
+  rows[maxRows - 1] += ellipsis;
+  return rows.map((row) => `${row}${RESET}`);
+}
+
+// Greedily pack pieces into rows no wider than width (a piece wider than the
+// row gets a row to itself; truncation trims it at draw time).
+function packRows(pieces, width, sep) {
+  const rows = [];
+  let current = [];
+  let used = 0;
   for (const piece of pieces) {
-    const add = (shown.length === 0 ? 0 : sep.length) + piece.length;
-    if (width + add > budget) {
-      break;
+    let add = piece.length;
+    if (current.length > 0) {
+      add += sep.length;
     }
-    shown.push(piece);
-    width += add;
+    if (current.length > 0 && used + add > width) {
+      rows.push(current);
+      current = [piece];
+      used = piece.length;
+    } else {
+      current.push(piece);
+      used += add;
+    }
   }
-  return `${DIM}${shown.join(sep)}${ellipsis}${RESET}`;
+  if (current.length > 0) {
+    rows.push(current);
+  }
+  return rows;
 }

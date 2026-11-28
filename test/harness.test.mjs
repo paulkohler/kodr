@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +37,7 @@ import {
   toLocalIso,
 } from '../src/harness.mjs';
 import { DEFAULT_MAX_RETRIES } from '../src/model.mjs';
+import { createCaptureReporter } from './capture-reporter.mjs';
 
 describe('createRunRecord', () => {
   it('includes run metadata and duration', () => {
@@ -415,6 +423,58 @@ describe('run failure artifacts', () => {
       assert.equal(record.stoppedReason, 'error');
       assert.match(record.error.message, /HTTP 500/);
     } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('a model stuck repeating itself stops with "output-loop" and says so', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-run-loop-'));
+    const passage = 'perhaps it is something related to the original issue.';
+    let requests = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/api/v0/models') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      requests += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const timer = setInterval(() => {
+        const delta = { reasoning_content: passage };
+        res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+      }, 1);
+      res.on('close', () => clearInterval(timer));
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    const { reporter, events } = createCaptureReporter();
+
+    try {
+      const result = await run('do work', {
+        cwd,
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: 'test',
+        reporter,
+        maxLoopedReplies: 1,
+        requestTimeoutMs: 20_000,
+      });
+      assert.equal(result.stoppedReason, 'output-loop');
+      assert.equal(requests, 2, 'one move-on retry, then stop');
+      const notices = events
+        .filter((e) => e.type === 'notice')
+        .map((e) => String(e.payload));
+      assert.ok(
+        notices.some((n) => /stuck repeating itself/.test(n)),
+        notices.join('\n'),
+      );
+      assert.ok(!notices.some((n) => /tool turns/.test(n)));
+    } finally {
+      server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
       await rm(cwd, { recursive: true, force: true });
     }
@@ -1623,6 +1683,139 @@ describe('memory retrospective wiring', () => {
       assert.equal(result.memory.proposed, false);
     } finally {
       await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('skill slash commands', () => {
+  /**
+   * Start a stub chat-completions server that records each request body.
+   * @returns {Promise<{ baseUrl: string, bodies: any[], close: () => Promise<void> }>}
+   */
+  async function startRecordingServer() {
+    /** @type {any[]} */
+    const bodies = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/api/v0/models') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += chunk;
+      });
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"done"}}]}\n\n' +
+            'data: [DONE]\n\n',
+        );
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    return {
+      baseUrl: `http://127.0.0.1:${port}`,
+      bodies,
+      close: () => new Promise((resolve) => server.close(() => resolve())),
+    };
+  }
+
+  /**
+   * @param {string} cwd
+   * @param {string} name
+   * @param {string} body
+   */
+  async function writeClaudeSkill(cwd, name, body) {
+    const dir = join(cwd, '.claude', 'skills', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: d\n---\n${body}\n`,
+    );
+  }
+
+  it('sends the expanded skill to the model but records the raw prompt', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-skill-cmd-'));
+    const stub = await startRecordingServer();
+    try {
+      await writeClaudeSkill(cwd, 'some-skill', 'Review the whole codebase.');
+      const result = await run('/some-skill src/app.mjs', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        quiet: true,
+      });
+
+      const userTurn = stub.bodies[0].messages.find(
+        (/** @type {any} */ m) => m.role === 'user',
+      );
+      assert.match(
+        userTurn.content,
+        /<skill name="some-skill" path="\.claude\/skills\/some-skill">/,
+      );
+      assert.match(userTurn.content, /Review the whole codebase\./);
+      assert.match(userTurn.content, /ARGUMENTS: src\/app\.mjs$/);
+
+      assert.equal(result.metadata.prompt, '/some-skill src/app.mjs');
+      assert.deepEqual(result.metadata.skill, {
+        name: 'some-skill',
+        path: '.claude/skills/some-skill',
+      });
+      const runDir = join(cwd, '.kodr', 'runs');
+      const files = await readdir(runDir);
+      const record = JSON.parse(await readFile(join(runDir, files[0]), 'utf8'));
+      assert.equal(record.metadata.prompt, '/some-skill src/app.mjs');
+    } finally {
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('sends an unknown /word to the model verbatim', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-skill-cmd-'));
+    const stub = await startRecordingServer();
+    try {
+      await writeClaudeSkill(cwd, 'some-skill', 'Review the whole codebase.');
+      const result = await run('/nope do it', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        quiet: true,
+      });
+      const userTurn = stub.bodies[0].messages.find(
+        (/** @type {any} */ m) => m.role === 'user',
+      );
+      assert.equal(userTurn.content, '/nope do it');
+      assert.equal(result.metadata.skill, undefined);
+    } finally {
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('checks /compact before skill expansion', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-skill-cmd-'));
+    const stub = await startRecordingServer();
+    try {
+      await writeClaudeSkill(cwd, 'compact', 'Should never run.');
+      const result = await run('/compact', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        quiet: true,
+      });
+      assert.match(result.response, /Nothing to compact/);
+      assert.equal(stub.bodies.length, 0);
+    } finally {
+      await stub.close();
       await rm(cwd, { recursive: true, force: true });
     }
   });

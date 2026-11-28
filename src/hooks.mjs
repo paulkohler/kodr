@@ -14,8 +14,8 @@
  * run with the curated child environment and a workspace-jailed cwd.
  */
 
-import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { buildEnv } from './env.mjs';
 import { verify } from './verify.mjs';
 

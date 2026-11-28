@@ -55,8 +55,9 @@ outputs:
     type: function
     description: >
       Send chat completion: (messages, tools, onToken, timeoutMs?,
-      heartbeatMs?, onHeartbeat?, onDebug?) →
-      { message, usage: { prompt, completion, cost }, retries }. cost is
+      heartbeatMs?, onHeartbeat?, onDebug?, signal?, outputLoop?) →
+      { message, usage: { prompt, completion, cost }, retries,
+      finishReason, repetition? }. cost is
       the USD amount OpenRouter reports on usage.cost, captured verbatim;
       always 0 for LM Studio (a local backend genuinely has no cost, not
       an unknown one -- see specs/provider.yaml)
@@ -86,11 +87,27 @@ constraints:
     assembled into an empty message, which the tool loop would otherwise report
     as a successful no-op completion. A real event stream (>=1 `data:` line,
     even one that only sends `[DONE]`) is unaffected
+  - >
+    An error reported inside an otherwise-2xx event stream -- a `data:` chunk
+    carrying an `error` object, as LM Studio sends (`event: error`) when its
+    backend crashes mid-generation -- rejects the request with a "Stream
+    error" Error instead of being skipped. Skipping it assembled an empty
+    message that the tool loop reported as a successful completion: a real
+    TUI run against a model loaded at a 1M-token context hit Metal
+    out-of-memory and finished "complete" with no output at all. A
+    multi-line message (a Python traceback) is summarized to its first and
+    last lines; the full text stays in the --debug sidecar's rawResponse
   - Timeout applies to the full request lifecycle, even when streaming chunks keep arriving
   - A request timeout is thrown as an Error tagged with code 'ETIMEDOUT' (recognized by isTimeoutError), so a caller can distinguish a timeout from any other failure without matching on the message text -- e.g. to treat a timeout caused by the run's own remaining-budget cap as a clean budget-exceeded stop rather than a hard error
   - >
     chat() treats the client's configured timeout as a hard per-request ceiling: a per-call timeoutMs can only shorten a request below it, never lengthen it. So a caller tracking a wall-clock budget (e.g. the harness's maxRunMs) caps each request to the time actually remaining, while the client timeout still bounds any single request regardless of the budget
-  - chat() retries a 5xx response, or an ECONNRESET/EPIPE connection error, up to maxRetries times (default 1) before surfacing the error; a 4xx, ECONNREFUSED, or a timeout is never retried
+  - >
+    chat() accepts an outputLoop config (specs/output-loop-guard.yaml). When
+    the streamed reasoning or content starts repeating, it destroys the
+    request and resolves with finishReason "repetition", the text from before
+    the loop, and a `repetition` hit. It does not reject and does not retry,
+    because the identical request tends to loop again.
+  - chat() retries a 5xx response, an in-stream error event (the same backend-crash class, reported after a 200), or an ECONNRESET/EPIPE connection error, up to maxRetries times (default 1) before surfacing the error; a 4xx, ECONNREFUSED, or a timeout is never retried
   - Each retry reuses the same request body and timeout; a run's remaining budget is not recomputed per attempt, so callers with a tight maxRunMs and a high maxRetries could in the worst case spend roughly (maxRetries + 1) x timeout on one chat() call -- the default of 1 keeps that bounded to 2x
   - >
     chat() accepts optional heartbeatMs/onHeartbeat: while a request is in flight, onHeartbeat(elapsedMs) fires on that interval until the request settles (0 or omitted disables it). A large prompt can spend minutes in prefill before the first streamed token, which is otherwise indistinguishable from a hung request to anything watching for output; each retry attempt restarts its own heartbeat timer from zero
@@ -121,6 +138,9 @@ constraints:
 
 tests:
   unit:
+    - an in-stream error chunk rejects with a Stream error instead of resolving an empty message
+    - a stream error's multi-line traceback is summarized to its first and last lines
+    - chat() retries an in-stream error event like a 5xx
     - assembleResponse builds complete message from chunks
     - assembleResponse accumulates tool call arguments
     - assembleResponse generates IDs for tool calls without them

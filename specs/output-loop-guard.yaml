@@ -1,0 +1,110 @@
+name: output-loop-guard
+status: implemented
+
+description: >
+  Cuts off a model response that has degenerated into repeating the same
+  passage, and hands the tool loop a recoverable turn instead of letting the
+  request run to its timeout. A local thinking model can lock into a loop
+  mid-reasoning: a real skill run on inkling-2-mini (131072-token
+  context) streamed 203k characters of reasoning in which one ~1.1k-character
+  paragraph repeated 174 times, word for word, until the 30-minute request
+  timeout killed the run with nothing to show. No max_tokens was set, so
+  nothing but the clock could stop it. The guard watches the streamed
+  reasoning and content as they arrive; once the tail of either has repeated
+  enough times it destroys the request, resolves the turn with finishReason
+  "repetition", and the tool loop asks the model to move on.
+
+inputs:
+  outputLoop:
+    type: object
+    required: false
+    description: >
+      chat() parameter { repeats, probeChars, windowChars }. repeats is how
+      many non-overlapping copies of the last probeChars characters must
+      appear within the last windowChars characters of one stream field
+      before the response counts as looping; 0 (or omitting outputLoop)
+      disables the guard. The tool loop supplies it from
+      maxOutputRepeats / outputLoopProbeChars / outputLoopWindowChars.
+  maxOutputRepeats:
+    type: number
+    required: false
+    description: >
+      Tool-loop option: the repeats threshold. Option, then
+      KODR_MAX_OUTPUT_REPEATS, then the default 8; 0 disables the guard.
+  outputLoopProbeChars:
+    type: number
+    required: false
+    description: Tool-loop option, tail length compared (default 200)
+  outputLoopWindowChars:
+    type: number
+    required: false
+    description: Tool-loop option, how much recent text is searched (default 32768)
+  maxLoopedReplies:
+    type: number
+    required: false
+    description: >
+      Tool-loop option: consecutive looped replies answered with a nudge
+      before the loop stops with stoppedReason "output-loop". Option, then
+      KODR_MAX_LOOPED_REPLIES, then the default 2; 0 stops at the first.
+
+outputs:
+  repetition:
+    type: object
+    description: >
+      On chat()'s result when the guard fired: { field: "reasoning" |
+      "content", repeats, period, passage, loopStart }. period is the distance
+      between the last two copies, passage one copy of the repeated text, and
+      loopStart the offset in that field where the first copy begins.
+      finishReason is "repetition".
+  stoppedReason:
+    type: string
+    description: '"output-loop" when looped replies exceeded maxLoopedReplies'
+
+constraints:
+  - >
+    Detection is checked per stream field (reasoning and content
+    separately, never tool-call arguments) once every 256 appended
+    characters, and only inside a bounded trailing window, so the cost stays
+    flat however long the response grows. Tool-call arguments are exempt:
+    a write_file of a file with repeated blocks is legitimate output.
+  - >
+    Copies are counted non-overlapping, scanning back from the tail. A probe
+    that is all whitespace never counts -- deep indentation is not a loop.
+    The threshold is high (8 copies of a 200-character passage) because a
+    false positive cuts off real work; quoting one long sentence eight times
+    in a single reply is already degenerate.
+  - >
+    When the guard fires the client destroys the request (the same teardown
+    the timeout uses) and resolves -- it does not reject, and is never
+    retried at the client: re-sending the identical request tends to
+    reproduce the loop, while the tool loop can change the conversation.
+    The resolved message keeps only the text from before the loop began,
+    and drops any tool-call drafts, which are incomplete by construction.
+    Usage is whatever the stream reported before the cut (often none).
+  - >
+    The tool loop does not treat a looped reply as an answer. It appends the
+    pre-loop content (if any) as the assistant turn, then a user message
+    saying the reply was cut off for repeating itself, quoting the start of
+    the repeated passage, and telling the model to stop re-deliberating that
+    point -- note it as an open question if unsure -- and make its next tool
+    call or write its final answer. After maxLoopedReplies consecutive
+    looped replies it stops with stoppedReason "output-loop" and a notice; a
+    reply that does not loop resets the count.
+  - >
+    ACP maps "output-loop" to the refusal stop reason, like "empty-response":
+    the turn produced no answer.
+
+tests:
+  unit:
+    - the detector fires once a passage repeats the configured number of times and reports its period and start
+    - the detector ignores text that never repeats and whitespace-only tails
+    - the detector stays silent when repeats is 0
+    - copies are counted non-overlapping, so a short run of one character does not fire early
+    - chat() cuts off a looping reasoning stream and resolves with finishReason "repetition" and the pre-loop reasoning
+    - chat() cuts off looping content and keeps only the content before the loop
+    - chat() does not apply the guard to tool-call arguments
+    - maxOutputRepeats uses the option, then KODR_MAX_OUTPUT_REPEATS, then the default
+    - a looped reply is answered with a move-on message quoting the repeated passage instead of completing the run
+    - consecutive looped replies past maxLoopedReplies stop with stoppedReason "output-loop"
+    - a reply that does not loop resets the looped-reply count
+    - stopReasonFor maps an output-loop run to refusal

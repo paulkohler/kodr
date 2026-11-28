@@ -25,8 +25,8 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   the current turn finishes.
 - **Markdown rendering.** Assistant text is rendered inline — bold, italic,
   `code`, bullets, and headings.
-- **Scrollable output.** Use the mouse wheel or **Page Up / Page Down** to
-  browse earlier output. **Ctrl+Home** jumps to the beginning; **Ctrl+End**
+- **Scrollable output.** Use the mouse wheel, **↑ / ↓**, or **Page Up / Page
+  Down** to browse earlier output. **Ctrl+Home** jumps to the beginning; **Ctrl+End**
   returns to live output. Reaching the bottom also resumes following. New
   output holds your reading position, with a count of lines below in the
   separator. The input, status, and command approvals stay visible.
@@ -49,10 +49,15 @@ run is active the first press interrupts it (like `/stop`); a second press
 within a few seconds quits, so it's still an escape hatch mid-run. Any other key
 stands the quit down. Either way the terminal is restored cleanly on exit.
 
-Mouse reporting is enabled while the TUI runs. In terminals that support it,
-hold **Shift** while dragging to select and copy text. Mouse reporting is
-disabled again when you exit. Session output is retained in memory until exit;
-it is not a saved transcript.
+Text selection is left to your terminal: drag to select and copy as usual. The
+TUI doesn't capture the mouse by default; the wheel still scrolls because the
+terminal sends it as ↑/↓ in the full-screen view (alternate-scroll mode, which
+most terminals honor). If yours doesn't, `/mouse` turns on mouse capture so
+kodr reads the wheel itself -- selecting then needs your terminal's bypass
+modifier (**Option**-drag in iTerm2, **Shift**-drag in most others), and
+`/mouse` again turns it back off. Every mouse mode is reset when you exit.
+Session output is retained in memory until exit; it is not a saved
+transcript.
 
 ### Slash commands
 
@@ -92,6 +97,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/history`, `/messages` | Show the conversation so far                                   |
 | `/test [command]`       | Show or set the verification command for the next turn         |
 | `/approve`              | Toggle per-command approval on or off mid-session              |
+| `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |
 | `/reasoning`            | Toggle reasoning tokens (where the provider supports it)       |
 | `/doctor`               | Run the preflight checks inline                                |
 | `/quit`, `/exit`        | Leave the TUI (equivalent to Ctrl-C)                           |

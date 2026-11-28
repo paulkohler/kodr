@@ -1,0 +1,198 @@
+name: skill-slash-commands
+status: implemented
+
+description: >
+  Kodr reads skills from the places repos already keep them and lets the user
+  run one by name with a slash command. Skills are discovered from three
+  workspace roots -- .kodr/skills, .agents/skills (the cross-agent Agent
+  Skills convention), and .claude/skills (Claude Code) -- so a repo set up for
+  another agent, like a repo with a dozen skills under
+  .claude/skills, works without copying anything into .kodr.
+
+  A prompt of the form `/<skill-name> [arguments]` runs that skill: the
+  harness expands it into a user message carrying the skill's full SKILL.md
+  body plus the arguments, in the same place it catches `/compact`
+  (src/compact.mjs isCompactCommand). Because the expansion lives in run(), it
+  behaves identically from the TUI, a one-shot `kodr "/some-skill src/app.mjs"`,
+  and ACP; the TUI's fall-through for unknown /words routes `/some-skill`
+  into run() with no TUI-side code. Only the core SKILL.md is interpreted:
+  frontmatter name/description and the markdown body. Bundled scripts and
+  reference files are reached the way skills already reference them
+  (workspace-relative paths, e.g. `python3 .claude/skills/some-skill/scan.py`),
+  through the ordinary tools.
+
+approach: >
+  The skill is expanded into the user turn rather than the model being told
+  to call load_skill. A directive like "use the some-skill skill" leaves the
+  load to the model, and the models kodr targets (small, local) are exactly
+  the ones that skip or misname the call; the user already chose the skill, so
+  there is nothing for the model to decide, and the instructions sit in the
+  conversation from the first token instead of after a round trip. The
+  expansion lives in the harness rather than src/tui-commands.mjs because the
+  TUI dispatcher is pure and I/O-free (it can't read SKILL.md), and a TUI-only
+  feature would leave the CLI and ACP without it.
+
+inputs:
+  cwd:
+    type: string
+    required: true
+    description: Absolute path to the workspace root.
+  prompt:
+    type: string
+    required: true
+    description: >
+      The raw task prompt given to run(). Treated as a skill invocation only
+      when trim() starts with `/` and the first whitespace-delimited word
+      (without the slash) names a discovered skill. Everything after that
+      word, trimmed, is the argument string (possibly empty).
+
+outputs:
+  skills:
+    type: array
+    description: >
+      discoverSkills(cwd) returns { name, description, path } across all
+      skill roots, deduplicated by name, where path is the workspace-relative
+      skill directory (e.g. .claude/skills/some-skill).
+  expansion:
+    type: object
+    description: >
+      expandSkillCommand(cwd, prompt) returns null for anything that isn't a
+      known skill invocation, else { skill, path, args, content }: the
+      matched skill's name and directory, the argument string, and the
+      user-message content that replaces the raw prompt in the model
+      conversation.
+
+constraints:
+  # Discovery
+  - >
+    Skills are discovered from three workspace roots, in precedence order:
+    .kodr/skills, .agents/skills, .claude/skills. Each holds <dir>/SKILL.md
+    exactly as specs/skills.yaml describes. .kodr/skills is first so a repo
+    can override a shared skill for kodr alone.
+  - >
+    When two roots define the same skill name, the higher-precedence root wins
+    and the other is dropped from both the listing and load_skill -- one name
+    must resolve to one body, or the system prompt and the slash command could
+    disagree about which skill ran.
+  - >
+    Within a root, skill directories are visited in sorted order. readdir
+    order is filesystem-dependent, and an unsorted walk makes "first match
+    wins" (load_skill, dedup) differ between machines.
+  - >
+    Every root and SKILL.md is path-jailed within the workspace (the existing
+    resolveExistingPath), so a symlinked .claude/skills pointing outside the
+    repo is skipped, not followed. User-level roots (~/.claude/skills,
+    ~/.kodr/skills) are not read -- they sit outside the jail and need their
+    own trust decision.
+  - >
+    A missing or unreadable root contributes nothing and is not an error --
+    most repos have at most one of the three.
+  - >
+    Frontmatter keys other than name and description (allowed-tools,
+    disable-model-invocation, user-invocable, argument-hint, model) are
+    ignored. A skill marked disable-model-invocation is still listed to the
+    model.
+
+  # Invocation
+  - >
+    A prompt is a skill invocation only when its trimmed form starts with `/`
+    and the first word after the slash exactly equals a discovered skill name.
+    That word must be a plain identifier ([A-Za-z0-9][A-Za-z0-9._-]*) followed
+    by whitespace or the end, so an absolute path's first segment never
+    matches even if a skill shares its name. Matching is case-sensitive: skill
+    names are kebab-case identifiers, and a case-folded match would let
+    `/Some-Skill` hit a different skill than the one listed.
+  - >
+    Built-in commands win over skills. The TUI dispatches its own commands
+    (specs/tui-slash-commands.yaml) before submit(), and the harness checks
+    `/compact` before skill expansion, so a skill named help or compact can
+    never shadow the built-in.
+  - >
+    An unknown `/word` is not swallowed: expandSkillCommand returns null and
+    the prompt reaches the model verbatim. A path like
+    `/Users/paul/notes.md summarize this` must not be eaten as a command.
+  - >
+    The expansion is the user message the model sees in place of the raw
+    prompt: the SKILL.md body, wrapped in a <skill name="..." path="...">
+    block so the model knows where bundled files live, followed by the
+    argument string as the task ("ARGUMENTS: src/app.mjs"). With no arguments the
+    block is followed by an instruction to carry out the skill as written --
+    a skill can define its own default scope, such as the whole repo.
+  - >
+    The expansion's lead-in tells the model the full instructions are already
+    present and not to call load_skill for this skill. The system prompt's
+    <available-skills> section says to load any matching skill first, and
+    without the counter-instruction a local model obeyed it literally: the
+    eval's model did the task correctly but still spent a turn calling
+    load_skill on the skill it had just been handed.
+  - >
+    The SKILL.md is read fresh at invocation time, not taken from the
+    system-prompt discovery cache, so editing a skill and re-running it (or
+    /retry) picks up the edit without restarting the TUI.
+  - >
+    The run record's metadata.prompt (and the TUI's lastPrompt) keep the raw
+    `/some-skill src/app.mjs`, not the expanded body, and metadata.skill records
+    { name, path }. The expansion is reproducible from the raw prompt, and a
+    multi-kilobyte skill body as the run's "prompt" would bury the actual
+    task. The messages array holds the expanded user turn -- it is what the
+    model saw, and continuation and replay need it verbatim.
+  - >
+    Expansion composes with continuation: in a continued conversation the
+    expanded message is appended as the next user turn, like any other prompt.
+  - >
+    The reporter emits a notice naming the invoked skill and its source path
+    (`skill: some-skill (.claude/skills/some-skill)`) before the task
+    starts, so the user can see which root's copy ran (the precedence rule
+    above makes this non-obvious). A notice rather than phase(), which writes
+    no terminal bytes.
+  - >
+    The TUI lists skill names in /help, the autocomplete hint, and Tab
+    completion (specs/tui-slash-commands.yaml), from the same discoverSkills
+    used here, so what it suggests is exactly what expansion will run.
+  - >
+    expandSkillCommand returns null rather than throwing on any read failure
+    (a SKILL.md deleted between discovery and invocation); the prompt then
+    falls through to the model verbatim.
+
+  # Not supported
+  - >
+    No $ARGUMENTS / $1 placeholder substitution and no
+    ${CLAUDE_SKILL_DIR}-style path variables: the arguments are always
+    appended, and a skill that uses placeholders sees them unsubstituted.
+  - >
+    Skills are not advertised to ACP clients as available commands
+    (available_commands_update, specs/acp.yaml).
+
+tests:
+  unit:
+    - discovers skills under .claude/skills
+    - discovers skills under .agents/skills
+    - discovers skills from multiple roots in one workspace
+    - .kodr/skills wins a name collision over .agents/skills and .claude/skills
+    - a shadowed duplicate is absent from both discovery and load_skill
+    - skill directories are visited in sorted order within a root
+    - discovery reports each skill's workspace-relative directory path
+    - a root symlinked outside the workspace is skipped
+    - expandSkillCommand returns null for a non-slash prompt
+    - expandSkillCommand returns null for an unknown /word and for a bare slash
+    - expandSkillCommand returns null for an absolute path that starts with a slash, even when a skill shares its first segment
+    - expandSkillCommand matches skill names case-sensitively
+    - parseSkillCommand splits the argument string off the skill name
+    - parseSkillCommand returns null for non-slash input, a bare slash, and an absolute path
+    - the expansion wraps the SKILL.md body with the skill name and path and appends the arguments
+    - the expansion with no arguments tells the model to run the skill as written
+    - the expansion tells the model not to call load_skill for the injected skill
+    - the expansion reads SKILL.md fresh, picking up an edit after discovery
+    - run() sends the expanded content to the model but records the raw prompt and metadata.skill in the run record
+    - run() sends an unknown /word to the model verbatim
+    - run() checks /compact before skill expansion
+  eval:
+    - "`/<skill> <args>` makes the model follow the injected skill without calling load_skill first"
+
+deliverables:
+  - src/skills.mjs -- SKILL_ROOTS, multi-root sorted discovery with dedup and path, parseSkillCommand, expandSkillCommand
+  - src/harness.mjs -- taskContent(), called after the /compact check, supplies the task's user message
+  - test/skills.test.mjs -- discovery and expansion cases above
+  - test/harness.test.mjs -- raw-prompt run record, unknown /word fall-through, /compact ordering
+  - eval/harness.eval.mjs -- the injected-skill eval
+  - specs/skills.yaml -- its skill-location and discovery-shape constraints point at this spec's roots

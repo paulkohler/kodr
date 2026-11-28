@@ -26,10 +26,15 @@
  * @property {number} cost
  * @property {Set<string>} noticeSeen
  * @property {boolean} quitPending
+ * @property {string[]} skills - Workspace skill names, for /help and autocomplete
+ * @property {number} maxSuggestionRows - Rows the slash-command suggestions may wrap onto
  */
 
+/** Default cap on the rows slash-command suggestions may wrap onto. */
+export const DEFAULT_MAX_SUGGESTION_ROWS = 6;
+
 /**
- * @param {{ model?: string }} [init]
+ * @param {{ model?: string, maxSuggestionRows?: number }} [init]
  * @returns {TuiState} A fresh TUI state.
  */
 export function createTuiState(init = {}) {
@@ -58,6 +63,10 @@ export function createTuiState(init = {}) {
     noticeSeen: new Set(),
     // True after a first Ctrl-C, while awaiting a confirming second press.
     quitPending: false,
+    // Skill names the shell discovers at startup and after each run
+    // (specs/tui-slash-commands.yaml); suggested after the built-ins.
+    skills: [],
+    maxSuggestionRows: init.maxSuggestionRows || DEFAULT_MAX_SUGGESTION_ROWS,
   };
 }
 

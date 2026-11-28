@@ -22,15 +22,16 @@ description: >
   I/O so the whole set unit-tests without a terminal, mirroring the
   tui-state / tui-render split.
 
-  A companion pure helper, matchCommands(input), powers a live autocomplete:
-  while the input is a partial `/word` with no argument yet, the TUI hint row
-  (src/tui-render.mjs) lists the primary command names still matching the
+  A companion pure helper, matchCommands(input, skills), powers a live
+  autocomplete: while the input is a partial `/word` with no argument yet, the
+  TUI hint area (src/tui-render.mjs) lists the primary command names, then the
+  workspace skill names (specs/skill-slash-commands.yaml), still matching the
   prefix, narrowing keystroke by keystroke and reverting to the static hint
-  once the word is settled (a space is typed) or nothing matches. It is purely
-  derived from the input -- no new state, no keypress handling -- so it is just
-  a render-time read.
+  once the word is settled (a space is typed) or nothing matches. It is
+  derived from the input plus the skill-name list the shell keeps on the
+  render state -- no keypress handling -- so it is just a render-time read.
 
-  Tab completion builds on the same matcher: completeCommand(input) rewrites a
+  Tab completion builds on the same matcher: completeCommand(input, skills) rewrites a
   partially-typed command in place. A unique match completes to the full command
   with a trailing space (ready for an argument); several matches complete to the
   longest prefix they share (which may leave the input unchanged, with the hint
@@ -52,7 +53,7 @@ inputs:
     type: object
     description: >
       A live per-session config bag the shell owns and buildRunOptions() reads:
-      provider, model, testCommand, approveCommands, reasoning,
+      provider, model, testCommand, approveCommands, mouse, reasoning,
       reasoningSupported, contextWindow, messages (for /history), and lastPrompt
       (for /retry). Config commands mutate it so the change lands on the next
       run.
@@ -69,7 +70,7 @@ outputs:
     description: >
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
-      (abort the in-flight run), compact, diff, or doctor.
+      (abort the in-flight run), compact, diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -98,7 +99,9 @@ constraints:
     a submitted prompt, so the transcript shows what was run.
 
   # The command set (names, aliases, behavior)
-  - "/help (/?): list the recognized commands and one-line descriptions. Effect none."
+  - >
+    "/help (/?): list the recognized commands and one-line descriptions, then
+    the workspace skills (by name) when there are any. Effect none."
   - >
     "/compact: compress the conversation into a summary and continue. Effect
     compact -- the shell runs a /compact turn (the harness intercept). Rejected
@@ -136,6 +139,11 @@ constraints:
     one, set it for subsequent turns. Rejected while busy."
   - "/approve: toggle per-command approval (session.approveCommands). Effect none."
   - >
+    "/mouse: toggle mouse capture (session.mouse; specs/tui.yaml). Off lets the
+    terminal select and copy text; on lets kodr read wheel reports directly.
+    The notice names the new state and what it means for selection. Effect
+    mouse -- the shell writes the mode escapes. Works mid-run."
+  - >
     "/reasoning: toggle reasoning tokens; a no-op with a notice when the
     provider doesn't support it. Effect none."
   - >
@@ -145,22 +153,42 @@ constraints:
 
   # Autocomplete hint
   - >
-    matchCommands(input) returns the primary command names whose name begins
-    with the typed prefix, but only while the input is a bare-or-partial `/word`
-    with no argument (a space settles the word, so it returns nothing then).
-    Pure -- derived from the input alone, no state.
+    matchCommands(input, skills) returns the primary command names whose name
+    begins with the typed prefix, followed by the skill names that do, but only
+    while the input is a bare-or-partial `/word` with no argument (a space
+    settles the word, so it returns nothing then). Pure -- derived from its
+    arguments, no I/O.
+  - >
+    Command prefixes match case-insensitively (dispatch does); skill prefixes
+    match case-sensitively, because skill invocation is case-sensitive and a
+    suggestion that then fails to run would be worse than none.
+  - >
+    A skill whose name equals any built-in name or alias is not suggested: the
+    built-in wins at dispatch (specs/skill-slash-commands.yaml), so advertising
+    the skill there would offer something that can't run.
   - >
     Only primary names are suggested; aliases still dispatch when submitted but
-    are not advertised, keeping the one-row hint short.
+    are not advertised, keeping the hint short.
   - >
-    The suggestion list replaces the static hint row and fits one line: when the
-    matches overflow the width, as many as fit are shown, capped with a trailing
-    ` …`. When nothing matches, the static `enter: send · …` hint is shown.
+    The suggestion list replaces the static hint and wraps onto as many rows as
+    it needs, up to state.maxSuggestionRows (default 6, options.maxSuggestionRows
+    overrides); the extra rows come out of the scrollback pane, which always
+    keeps at least one row. A bare `/` in a skill-heavy repo is ~30 names --
+    one row at 80 columns showed only the built-ins, so the skills the user
+    typed `/` to find were the part cut off. Past the cap, the last row ends
+    with ` …`. When nothing matches, the static `enter: send · …` hint is
+    shown on a single row.
   - >
-    Tab completes the partial command: completeCommand(input) returns the sole
-    match plus a trailing space when exactly one matches, else the longest shared
-    prefix (possibly unchanged), else the input untouched for non-command text.
-    Pure, like matchCommands; the shell applies it to the input on the Tab key.
+    The shell discovers skills (discoverSkills) at startup and again after
+    every run settles, keeping their names on state.skills, so a skill added
+    mid-session shows up after the next turn without a restart. A discovery
+    failure leaves the previous list.
+  - >
+    Tab completes the partial command: completeCommand(input, skills) returns
+    the sole match plus a trailing space when exactly one matches, else the
+    longest shared prefix (possibly unchanged), else the input untouched for
+    non-command text. Pure, like matchCommands; the shell applies it to the
+    input on the Tab key.
 
   # Deferred
   - >
@@ -179,6 +207,7 @@ tests:
     - dispatchCommand does not handle an unknown /word
     - a handled command echoes its own line into scrollback
     - /help lists every recognized command
+    - /help lists workspace skills after the commands, and omits the section when there are none
     - /clear returns effect=clear when idle and is rejected while a run is active
     - /retry with a prior prompt returns effect=start-run and the prompt to re-run
     - /retry with no prior prompt is a no-op with a notice
@@ -188,6 +217,7 @@ tests:
     - /context prints the window and current token counts
     - /cost prints the accumulated cost
     - /approve toggles approveCommands and reflects the new state in the notice
+    - /mouse toggles session.mouse, returns effect=mouse, and explains selection in the notice
     - /reasoning toggles when supported and notes when the provider does not support it
     - /test with no argument prints the command; with one sets it (when idle)
     - /history prints a compact conversation view (omitting system) or notes when empty
@@ -198,9 +228,16 @@ tests:
     - matchCommands narrows to the primary names sharing the typed prefix, case-insensitively
     - matchCommands returns nothing once a space begins the argument, for non-command input, or an unmatched prefix
     - matchCommands advertises only primary names, not aliases
+    - matchCommands lists matching skill names after the matching commands
+    - matchCommands matches skill prefixes case-sensitively
+    - matchCommands omits a skill that shares a built-in name or alias
     - the hint row renders matching command names while a slash command is being typed
-    - an overflowing suggestion list is capped with an ellipsis on one row
+    - an overflowing suggestion list wraps onto extra rows taken from the scrollback pane
+    - a suggestion list past maxSuggestionRows is capped with an ellipsis on the last row
+    - the suggestion rows never squeeze the scrollback pane below one row
     - the static hint returns once the command word is settled
     - completeCommand completes a unique match to the full command with a trailing space
     - completeCommand completes to the longest prefix several matches share
     - completeCommand leaves non-command or unmatched input unchanged
+    - completeCommand completes a unique skill-name match
+    - the TUI refreshes state.skills from the workspace at startup

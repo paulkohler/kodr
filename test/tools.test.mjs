@@ -1,33 +1,29 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mkdtemp,
-  writeFile,
   mkdir,
-  rm,
+  mkdtemp,
   readFile,
   realpath,
+  rm,
   symlink,
+  writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-
-import readFileTool from '../src/tools/read-file.mjs';
-import writeFileTool from '../src/tools/write-file.mjs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import editFileTool from '../src/tools/edit-file.mjs';
 import listFilesTool from '../src/tools/list-files.mjs';
-import searchTool from '../src/tools/search.mjs';
-import runCommandTool from '../src/tools/run-command.mjs';
-import { isPackageManagerCommand } from '../src/tools/run-command.mjs';
-import {
+import readFileTool from '../src/tools/read-file.mjs';
+import runCommandTool, {
   commandTimeout,
-  resolveCommandTimeoutMs,
-} from '../src/tools/run-command.mjs';
-import {
   DEFAULT_SNAPSHOT_CAP,
+  isPackageManagerCommand,
+  resolveCommandTimeoutMs,
   snapshotCap,
   snapshotWorkspace,
 } from '../src/tools/run-command.mjs';
+import searchTool from '../src/tools/search.mjs';
+import writeFileTool from '../src/tools/write-file.mjs';
 
 // run_command's execute() returns a discriminated union: an error shape or
 // the success shape. Individual tests already know which branch a given

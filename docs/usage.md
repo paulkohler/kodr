@@ -98,6 +98,16 @@ Continuations consume `--max-tool-turns` and obey the time and cost budgets.
 Truncated compaction or memory output leaves existing history and memory
 intact. The request timeout remains a separate backstop.
 
+A model can also get stuck repeating one passage in its reasoning or reply.
+Kodr watches the stream and cuts a response off once the last 200 characters
+have appeared 8 times (non-overlapping) in the most recent 32768 characters,
+instead of letting it run to the request timeout. Tool-call arguments are
+never checked. The model is then told it was looping, shown how the
+repeated passage began, and asked to move on. After 2 looped replies in a
+row the run stops with `output-loop`. `KODR_MAX_OUTPUT_REPEATS` sets the
+repeat threshold (`0` turns the guard off) and `KODR_MAX_LOOPED_REPLIES`
+sets how many looped replies are tolerated.
+
 ## Verify and repair
 
 Give Kodr your project's test command:
@@ -147,7 +157,12 @@ Follow the existing code style: no semicolons, single quotes.
 
 For lessons accumulated across runs, see [Memory](runs.md#memory).
 Workspace hooks and on-demand skills are described in
-[hooks](../specs/hooks.yaml) and [skills](../specs/skills.yaml).
+[hooks](../specs/hooks.yaml) and [skills](../specs/skills.yaml). Skills are
+read from `.kodr/skills/`, `.agents/skills/`, and `.claude/skills/`, so a repo
+already set up for Claude Code works as-is. Run one directly with a slash
+command -- `kodr "/some-skill src/app.mjs"`, or `/some-skill src/app.mjs` in the TUI --
+and kodr sends the skill's instructions plus your arguments as the task
+([skill slash commands](../specs/skill-slash-commands.yaml)).
 
 ## Command access and environment
 

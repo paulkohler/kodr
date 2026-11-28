@@ -12,8 +12,14 @@
  * shared, already-tested code.
  */
 
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { realpath } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { commitTimeoutMs } from './commit.mjs';
 import { resolveWritePath } from './path-jail.mjs';

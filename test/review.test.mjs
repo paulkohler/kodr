@@ -4,9 +4,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-
-import { createNullReporter } from '../src/reporter.mjs';
 import { reviewNotice } from '../src/harness.mjs';
+import { createNullReporter } from '../src/reporter.mjs';
 import {
   failOnReviewEnabled,
   minReviewToolCalls,

@@ -6,6 +6,10 @@ import { StringDecoder } from 'node:string_decoder';
 const ESC = '\x1b';
 export const MOUSE_ON = '\x1b[?1000h\x1b[?1006h';
 export const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
+// Alternate-scroll: in the alternate screen, with mouse reporting off, the
+// terminal sends the wheel as Up/Down arrow keys (specs/tui.yaml).
+export const ALT_SCROLL_ON = '\x1b[?1007h';
+export const ALT_SCROLL_OFF = '\x1b[?1007l';
 
 /** Positive wheel deltas move down; all other mouse events are consumed. */
 function wheel(button, onWheel) {

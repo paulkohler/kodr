@@ -12,7 +12,6 @@
 
 import { createInterface } from 'node:readline';
 import { createAcpBackend } from './acp-backend.mjs';
-import { createAcpReporter } from './acp-reporter.mjs';
 import {
   createJsonRpcConnection,
   errorResponse,
@@ -21,6 +20,7 @@ import {
   PARSE_ERROR,
   stopReasonFor,
 } from './acp-protocol.mjs';
+import { createAcpReporter } from './acp-reporter.mjs';
 import { run } from './harness.mjs';
 
 /**

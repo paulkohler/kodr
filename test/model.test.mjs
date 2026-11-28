@@ -12,6 +12,7 @@ import {
   isRetryableServerError,
   isTimeoutError,
   pickContextInfo,
+  streamErrorFrom,
 } from '../src/model.mjs';
 
 const servers = [];
@@ -335,6 +336,61 @@ describe('model HTTP client', () => {
     });
     const client = createClient({ baseUrl, model: 'test', maxRetries: 0 });
     await assert.rejects(client.chat({ messages: [] }), /Non-SSE response/);
+  });
+
+  it('an in-stream error chunk rejects with a Stream error instead of resolving an empty message', async () => {
+    // LM Studio reports a backend crash (Metal OOM) as an `event: error` frame
+    // inside a 200 stream; skipping it used to yield an empty "complete" reply.
+    const baseUrl = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(
+        'event: error\ndata: {"error":{"message":"Error in iterating prediction stream: RuntimeError: Insufficient Memory"}}\n\n',
+      );
+    });
+    const client = createClient({ baseUrl, model: 'test', maxRetries: 0 });
+    await assert.rejects(
+      client.chat({ messages: [] }),
+      (/** @type {any} */ err) => {
+        assert.match(err.message, /^Stream error from .*Insufficient Memory/);
+        assert.equal(err.code, 'STREAM_ERROR');
+        return true;
+      },
+    );
+  });
+
+  it("a stream error's multi-line traceback is summarized to its first and last lines", () => {
+    const err = streamErrorFrom('http://x/v1/chat/completions', {
+      message:
+        'Error in iterating prediction stream: Traceback (most recent call last):\n  File "a.py", line 1\n    boom()\nRuntimeError: [METAL] Insufficient Memory\n',
+    });
+    assert.equal(
+      err.message,
+      'Stream error from http://x/v1/chat/completions: Error in iterating prediction stream: Traceback (most recent call last): … RuntimeError: [METAL] Insufficient Memory',
+    );
+    assert.match(streamErrorFrom('u', 'plain text').message, /: plain text$/);
+  });
+
+  it('chat() retries an in-stream error event like a 5xx', async () => {
+    let calls = 0;
+    const baseUrl = await startServer((_req, res) => {
+      calls += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (calls === 1) {
+        res.end('event: error\ndata: {"error":{"message":"crash"}}\n\n');
+        return;
+      }
+      res.end(
+        'data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n',
+      );
+    });
+    const client = createClient({ baseUrl, model: 'test', maxRetries: 1 });
+    const result = await client.chat({ messages: [] });
+    assert.equal(calls, 2);
+    assert.equal(result.retries, 1);
+    assert.equal(
+      /** @type {{ content: string }} */ (result.message).content,
+      'ok',
+    );
   });
 
   it('resolves an SSE stream that only sends [DONE]', async () => {
@@ -925,6 +981,138 @@ describe('abort signal', () => {
     assert.equal(requests, 1, 'an abort is terminal, not retried');
   });
 });
+
+describe('output-loop guard', () => {
+  const PASSAGE =
+    'Hmm, maybe the handler runs before the config is loaded, so the default wins. Or maybe the test is just stale. ';
+  const PREFIX = 'Let me note the issues I spotted in src/app.mjs:\n';
+  const LOOP = { repeats: 6, probeChars: 120 };
+
+  /**
+   * A stream that never ends on its own: the prefix, then the passage forever
+   * in small deltas of `field`, until the client hangs up.
+   * @param {string} field - delta field to stream into
+   * @param {{ closed: boolean }} seen
+   */
+  function loopingServer(field, seen) {
+    return startServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const send = (text) =>
+        res.write(
+          `data: ${JSON.stringify({ choices: [{ delta: { [field]: text } }] })}\n\n`,
+        );
+      send(PREFIX);
+      const timer = setInterval(() => {
+        for (let i = 0; i < PASSAGE.length; i += 20) {
+          send(PASSAGE.slice(i, i + 20));
+        }
+      }, 1);
+      res.on('close', () => {
+        clearInterval(timer);
+        seen.closed = true;
+      });
+      req.on('close', () => clearInterval(timer));
+    });
+  }
+
+  it('chat() cuts off a looping reasoning stream and resolves with finishReason "repetition" and the pre-loop reasoning', async () => {
+    const seen = { closed: false };
+    const baseUrl = await loopingServer('reasoning_content', seen);
+    const client = createClient({ baseUrl, model: 'test', timeout: 10_000 });
+    const result = /** @type {any} */ (
+      await client.chat({ messages: [], outputLoop: LOOP })
+    );
+    assert.equal(result.finishReason, 'repetition');
+    assert.equal(result.repetition.field, 'reasoning');
+    assert.equal(result.repetition.period, PASSAGE.length);
+    assert.equal(result.repetition.passage, PASSAGE);
+    assert.equal(result.message.reasoning, PREFIX);
+    assert.equal(result.message.content, '');
+    await waitUntil(() => seen.closed);
+  });
+
+  it('chat() cuts off looping content and keeps only the content before the loop', async () => {
+    const seen = { closed: false };
+    const baseUrl = await loopingServer('content', seen);
+    const client = createClient({ baseUrl, model: 'test', timeout: 10_000 });
+    const tokens = [];
+    const result = /** @type {any} */ (
+      await client.chat({
+        messages: [],
+        outputLoop: LOOP,
+        onToken: (t) => tokens.push(t),
+      })
+    );
+    assert.equal(result.finishReason, 'repetition');
+    assert.equal(result.repetition.field, 'content');
+    // Visible content is trimmed by splitThinking, as for any reply.
+    assert.equal(result.message.content, PREFIX.trim());
+    assert.ok(
+      tokens.join('').startsWith(PREFIX),
+      'content still streamed live',
+    );
+  });
+
+  it('chat() does not apply the guard to tool-call arguments', () => {
+    const args = JSON.stringify({ path: 'a.txt', content: PASSAGE.repeat(30) });
+    const chunks = [];
+    chunks.push({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'c1',
+                function: { name: 'write_file', arguments: '' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    for (let i = 0; i < args.length; i += 25) {
+      chunks.push({
+        choices: [
+          {
+            delta: {
+              tool_calls: [
+                { index: 0, function: { arguments: args.slice(i, i + 25) } },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    chunks.push({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] });
+    const result = assembleResponse(chunks, undefined, undefined, LOOP);
+    assert.equal(result.finishReason, 'tool_calls');
+    assert.equal(result.message.tool_calls[0].function.arguments, args);
+  });
+
+  it('without outputLoop a repeating stream is assembled untouched', () => {
+    const chunks = [];
+    for (let i = 0; i < 40; i += 1) {
+      chunks.push({ choices: [{ delta: { reasoning: PASSAGE } }] });
+    }
+    chunks.push({
+      choices: [{ delta: { content: 'done' }, finish_reason: 'stop' }],
+    });
+    const result = assembleResponse(chunks);
+    assert.equal(result.finishReason, 'stop');
+    assert.equal(result.message.reasoning, PASSAGE.repeat(40));
+  });
+});
+
+async function waitUntil(predicate, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error('waitUntil timed out');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 async function startServer(handler) {
   const server = createServer(handler);

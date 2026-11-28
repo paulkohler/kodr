@@ -11,8 +11,8 @@
  * session/update variant. Same seam, different sink.
  */
 
-import { REPORTER_METHODS } from './reporter.mjs';
 import { toolKindFor } from './acp-protocol.mjs';
+import { REPORTER_METHODS } from './reporter.mjs';
 
 /**
  * @param {(update: object) => void} send - Emit one ACP SessionUpdate payload

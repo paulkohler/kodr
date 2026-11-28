@@ -21,9 +21,10 @@ export const PROMPT_ECHO = '\x1b[36m›\x1b[0m';
 /**
  * @typedef {object} TuiSession
  * @property {string} provider - Resolved provider name (display/print only)
- * @property {string} model - Active model id (mutable via /model)
+ * @property {string} [model] - Chosen model id (--model or /model); unset resolves per run
  * @property {string} [testCommand] - Verify command (mutable via /test)
  * @property {boolean} approveCommands - Command-approval toggle (/approve)
+ * @property {boolean} [mouse] - Mouse-capture toggle (/mouse)
  * @property {boolean} reasoning - Reasoning-tokens toggle (/reasoning)
  * @property {boolean} reasoningSupported - Whether the provider supports it
  * @property {number} [contextWindow] - Configured window, if any (/context)
@@ -34,7 +35,7 @@ export const PROMPT_ECHO = '\x1b[36m›\x1b[0m';
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | diff | doctor
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  */
 
@@ -93,6 +94,12 @@ export const COMMANDS = [
     run: cmdApprove,
   },
   {
+    names: ['mouse'],
+    summary:
+      'toggle mouse capture (off: select/copy text; on: wheel via mouse)',
+    run: cmdMouse,
+  },
+  {
     names: ['reasoning'],
     summary: 'toggle reasoning tokens',
     run: cmdReasoning,
@@ -134,24 +141,35 @@ export function parseCommand(input) {
 
 /**
  * Suggestions for a partially-typed command word: the primary command names
- * whose name begins with what has been typed so far. Empty unless the input is
+ * whose name begins with what has been typed so far, then the workspace skill
+ * names that do (specs/skill-slash-commands.yaml). Empty unless the input is
  * a bare-or-partial `/word` with no argument yet -- once a space is typed the
  * command word is settled, so the hint reverts. Only primary names are
  * returned (aliases still work, they just aren't advertised), keeping the
- * suggestion line short. Pure: used by tui-render.mjs to draw the hint row.
+ * suggestion list short. Command prefixes match case-insensitively, skill
+ * prefixes case-sensitively (as each dispatches), and a skill sharing a
+ * built-in name or alias is left out since the built-in would run instead.
+ * Pure: used by tui-render.mjs to draw the hint area.
  * @param {string} input - The current input-box contents
- * @returns {string[]} Matching primary names, without the leading slash
+ * @param {string[]} [skills] - Workspace skill names
+ * @returns {string[]} Matching names, without the leading slash
  */
-export function matchCommands(input) {
+export function matchCommands(input, skills = []) {
   const text = input || '';
   if (!text.startsWith('/') || /\s/.test(text)) {
     return [];
   }
-  const prefix = text.slice(1).toLowerCase();
+  const typed = text.slice(1);
+  const prefix = typed.toLowerCase();
   const out = [];
   for (const def of COMMANDS) {
     if (def.names[0].startsWith(prefix)) {
       out.push(def.names[0]);
+    }
+  }
+  for (const name of skills) {
+    if (name.startsWith(typed) && !BY_NAME.has(name.toLowerCase())) {
+      out.push(name);
     }
   }
   return out;
@@ -165,10 +183,11 @@ export function matchCommands(input) {
  * the hint row keeps listing the candidates). Non-command input is returned
  * unchanged. Pure, like matchCommands.
  * @param {string} input - The current input-box contents
+ * @param {string[]} [skills] - Workspace skill names
  * @returns {string} The completed input
  */
-export function completeCommand(input) {
-  const matches = matchCommands(input);
+export function completeCommand(input, skills = []) {
+  const matches = matchCommands(input, skills);
   if (matches.length === 0) {
     return input;
   }
@@ -223,6 +242,13 @@ function cmdHelp(state) {
     const names = def.names.map((name) => `/${name}`).join(', ');
     pushLine(state, `  ${names} — ${def.summary}`);
   }
+  const skills = (state.skills || []).filter(
+    (name) => !BY_NAME.has(name.toLowerCase()),
+  );
+  if (skills.length > 0) {
+    pushLine(state, 'skills:');
+    pushLine(state, `  ${skills.map((name) => `/${name}`).join('  ')}`);
+  }
   return { effect: 'none' };
 }
 
@@ -264,7 +290,14 @@ function cmdStop(state) {
 
 function cmdModel(state, arg, session) {
   if (!arg) {
-    note(state, `model: ${session.model}`);
+    if (session.model) {
+      note(state, `model: ${session.model}`);
+    } else {
+      note(
+        state,
+        "model: auto -- each run uses the provider's loaded/default model (/model <id> to pin one)",
+      );
+    }
     return { effect: 'none' };
   }
   if (state.running) {
@@ -332,6 +365,24 @@ function cmdApprove(state, _arg, session) {
   session.approveCommands = !session.approveCommands;
   note(state, `command approval ${onOff(session.approveCommands)}`);
   return { effect: 'none' };
+}
+
+// Mouse capture trades terminal text selection for direct wheel reports
+// (specs/tui.yaml); the notice says which one you now have.
+function cmdMouse(state, _arg, session) {
+  session.mouse = !session.mouse;
+  if (session.mouse) {
+    note(
+      state,
+      "mouse capture on: wheel scrolls via mouse reports; select text with your terminal's bypass (Option-drag in iTerm2, Shift-drag in most others)",
+    );
+  } else {
+    note(
+      state,
+      'mouse capture off: drag to select and copy text; the wheel scrolls via arrow keys',
+    );
+  }
+  return { effect: 'mouse' };
 }
 
 function cmdReasoning(state, _arg, session) {

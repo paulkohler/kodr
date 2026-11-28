@@ -125,7 +125,10 @@ Kodr uses these locations in the workspace:
 - `.kodr/hooks.json` — SessionStart/Stop/tool hooks (see
   [`specs/hooks.yaml`](../specs/hooks.yaml)).
 - `.kodr/skills/<name>/SKILL.md` — workspace skills the model can load on
-  demand (see [`specs/skills.yaml`](../specs/skills.yaml)).
+  demand (see [`specs/skills.yaml`](../specs/skills.yaml)). Skills under
+  `.agents/skills/` and `.claude/skills/` are found too (`.kodr` wins a name
+  clash), and `/<skill-name> [arguments]` runs one directly (see
+  [`specs/skill-slash-commands.yaml`](../specs/skill-slash-commands.yaml)).
 - `KODR.md` / `AGENTS.md` — your workspace instructions, read into the system
   prompt.
 - `MEMORY.md` — durable lessons; normally applied after confirmation, or

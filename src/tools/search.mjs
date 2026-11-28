@@ -2,10 +2,10 @@
  * search tool — grep across workspace files.
  */
 
-import { readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { relative, join } from 'node:path';
-import { resolveExistingPath } from '../path-jail.mjs';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { shouldIgnoreEntry } from '../ignore.mjs';
+import { resolveExistingPath } from '../path-jail.mjs';
 
 const MAX_MATCHES = 100;
 const MAX_FILE_SIZE = 1024 * 1024; // 1 MB

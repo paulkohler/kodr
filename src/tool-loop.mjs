@@ -19,6 +19,7 @@ import {
 } from './compact.mjs';
 import { runPostToolHooks, runPreToolHooks } from './hooks.mjs';
 import { isAbortError, isTimeoutError } from './model.mjs';
+import { outputLoopConfig } from './output-loop.mjs';
 import { createNullReporter } from './reporter.mjs';
 import {
   isUnparseableArgs,
@@ -28,7 +29,17 @@ import {
 
 export const MAX_TOOL_TURNS = 50;
 export const DEFAULT_MAX_REPEAT_TOOL_CYCLES = 2;
+/** Consecutive empty replies the loop answers before stopping (specs/harness.yaml). */
+export const DEFAULT_MAX_EMPTY_REPLIES = 2;
+
+/** What the model is told after a reply with no text and no tool call. */
+export const EMPTY_REPLY_NUDGE =
+  'Your last reply was empty -- no text and no tool call. Continue the task. When you are finished, reply with your complete final answer as text.';
 export const DEFAULT_MAX_REPEAT_TOOL_CYCLE_LENGTH = 4;
+/** Consecutive looped replies answered before stopping (specs/output-loop-guard.yaml). */
+export const DEFAULT_MAX_LOOPED_REPLIES = 2;
+/** How much of the repeated passage the move-on message quotes. */
+const LOOP_QUOTE_CHARS = 300;
 
 /**
  * State for the repeated-failing-call breaker (createRepeatTracker).
@@ -77,6 +88,67 @@ export function maxRepeatToolCycles(option) {
     return fromEnv;
   }
   return DEFAULT_MAX_REPEAT_TOOL_CYCLES;
+}
+
+/**
+ * Consecutive empty replies (no text, no tool call) answered with a nudge
+ * before the loop stops with "empty-response". Option, then
+ * KODR_MAX_EMPTY_REPLIES, then the default; 0 stops at the first.
+ * @param {number} [option]
+ * @returns {number}
+ */
+export function maxEmptyReplies(option) {
+  return countLimit(
+    option,
+    'KODR_MAX_EMPTY_REPLIES',
+    DEFAULT_MAX_EMPTY_REPLIES,
+  );
+}
+
+/**
+ * Consecutive looped replies (cut off by the output-loop guard) answered with
+ * a move-on message before the loop stops with "output-loop". Option, then
+ * KODR_MAX_LOOPED_REPLIES, then the default; 0 stops at the first.
+ * @param {number} [option]
+ * @returns {number}
+ */
+export function maxLoopedReplies(option) {
+  return countLimit(
+    option,
+    'KODR_MAX_LOOPED_REPLIES',
+    DEFAULT_MAX_LOOPED_REPLIES,
+  );
+}
+
+function countLimit(option, envName, fallback) {
+  if (Number.isInteger(option) && option >= 0) {
+    return option;
+  }
+  const fromEnv = Number.parseInt(process.env[envName], 10);
+  if (Number.isInteger(fromEnv) && fromEnv >= 0) {
+    return fromEnv;
+  }
+  return fallback;
+}
+
+/**
+ * The user message sent after a reply the output-loop guard cut off.
+ * @param {{ field: string, repeats: number, passage: string }} repetition
+ * @returns {string}
+ */
+export function loopedReplyNudge(repetition) {
+  let where = 'reply';
+  if (repetition.field === 'reasoning') {
+    where = 'reasoning';
+  }
+  const quote = repetition.passage.trim().slice(0, LOOP_QUOTE_CHARS);
+  return [
+    `Your last reply was cut off: your ${where} got stuck repeating the same passage (${repetition.repeats} times). It began:`,
+    '',
+    `> ${quote.replace(/\n/g, '\n> ')}`,
+    '',
+    'Do not re-deliberate that point. If you are unsure about it, note it as an open question and move on. Make your next tool call, or write your complete final answer now.',
+  ].join('\n');
 }
 
 /**
@@ -167,6 +239,15 @@ export function isCostBudgetExceeded(spentUsd, ceilingUsd) {
  *   error) failures before the loop gives up with stoppedReason "stuck"
  *   (default DEFAULT_MAX_REPEAT_TOOL_ERRORS; 0 disables, also
  *   KODR_MAX_REPEAT_TOOL_ERRORS)
+ * @param {number} [params.maxEmptyReplies] - Consecutive empty replies
+ *   nudged before stopping with "empty-response" (default 2; 0 stops at the first)
+ * @param {number} [params.maxOutputRepeats] - Output-loop guard threshold:
+ *   copies of the reasoning/content tail that cut a response off (default 8,
+ *   also KODR_MAX_OUTPUT_REPEATS; 0 disables). See specs/output-loop-guard.yaml
+ * @param {number} [params.outputLoopProbeChars] - Tail length the guard compares (default 200)
+ * @param {number} [params.outputLoopWindowChars] - Recent text the guard searches (default 32768)
+ * @param {number} [params.maxLoopedReplies] - Consecutive looped replies
+ *   answered before stopping with "output-loop" (default 2; 0 stops at the first)
  * @param {number} [params.maxRepeatToolCycles] - Repeated successful tool
  *   cycles before stopping (default 2 additional repeats; 0 disables)
  * @param {number} [params.maxRepeatToolCycleLength] - Largest cycle length to
@@ -197,7 +278,7 @@ export function isCostBudgetExceeded(spentUsd, ceilingUsd) {
  *   A heal or review pass starting near the ceiling stops immediately instead
  *   of getting a fresh allowance.
  * @returns {Promise<{ finalText: string, completed: boolean, stoppedReason: string, toolTurns: number, compactions: number, usage: { prompt: number, completion: number, cost: number }, retries: number }>}
- *   stoppedReason is "complete", "tool-limit", "budget-exceeded",
+ *   stoppedReason is "complete", "empty-response", "output-loop", "tool-limit", "budget-exceeded",
  *   "cost-exceeded", "cancelled", or "stuck" (the same tool call failed
  *   identically maxRepeatToolErrors times)
  */
@@ -223,6 +304,11 @@ export async function runToolLoop(params) {
     maxRepeatToolCycles(params.maxRepeatToolCycles),
     maxRepeatToolCycleLength(params.maxRepeatToolCycleLength),
   );
+  const emptyReplyLimit = maxEmptyReplies(params.maxEmptyReplies);
+  let emptyReplies = 0;
+  const outputLoop = outputLoopConfig(params);
+  const loopedReplyLimit = maxLoopedReplies(params.maxLoopedReplies);
+  let loopedReplies = 0;
   // Approval gate: only active when both opted in and given a channel, so the
   // default (and every non-TUI run) executes commands exactly as before.
   const gate =
@@ -350,6 +436,7 @@ export async function runToolLoop(params) {
         onHeartbeat,
         onDebug,
         signal,
+        outputLoop,
       });
       responseTurns += 1;
       const { usage: turnUsage, retries: turnRetries } = response;
@@ -377,6 +464,35 @@ export async function runToolLoop(params) {
         stoppedReason = 'complete';
         reporter.turnEnd({ completed: true, finalText });
         break;
+      }
+      if (turn.looped) {
+        loopedReplies += 1;
+        if (loopedReplies > loopedReplyLimit) {
+          reporter.notice(
+            `stopped: the model's output looped ${loopedReplies} times in a row`,
+          );
+          stoppedReason = 'output-loop';
+          break;
+        }
+        reporter.notice(
+          `model output looped (a ${turn.looped.period}-character passage repeated ${turn.looped.repeats} times in its ${turn.looped.field}) -- cut it off and asked it to move on`,
+        );
+      } else {
+        loopedReplies = 0;
+      }
+      if (turn.empty) {
+        emptyReplies += 1;
+        if (emptyReplies > emptyReplyLimit) {
+          reporter.notice(
+            `stopped: the model replied with no text and no tool call ${emptyReplies} times in a row`,
+          );
+          stoppedReason = 'empty-response';
+          break;
+        }
+        reporter.notice('model sent an empty reply -- asking it to continue');
+        messages.push({ role: 'user', content: EMPTY_REPLY_NUDGE });
+      } else {
+        emptyReplies = 0;
       }
       if (turn.usedTools) {
         toolTurns++;
@@ -423,7 +539,7 @@ export async function runToolLoop(params) {
 /**
  * Consume one assembled response without making a model request. Kept separate
  * so truncation safety can be exercised against real tools and transcript data.
- * @param {{ message: Message & { reasoning?: string, reasoning_details?: Array }, finishReason?: string|null }} response
+ * @param {{ message: Message & { reasoning?: string, reasoning_details?: Array }, finishReason?: string|null, repetition?: { field: string, repeats: number, period: number, passage: string, loopStart: number } }} response
  * @param {object} ctx
  * @param {import('./tools/index.mjs').ToolRegistry} ctx.tools
  * @param {Array} ctx.messages
@@ -432,12 +548,23 @@ export async function runToolLoop(params) {
  * @param {object} [ctx.gate]
  * @param {RepeatTracker} [ctx.repeatTracker]
  * @param {RepeatCycleTracker} [ctx.repeatCycleTracker]
- * @returns {Promise<{ completed: boolean, finalText: string, usedTools: boolean, toolEvents?: Array }>}
+ * @returns {Promise<{ completed: boolean, finalText: string, usedTools: boolean, empty?: boolean, looped?: { field: string, repeats: number, period: number, passage: string }, toolEvents?: Array }>}
  */
 export async function processModelResponse(response, ctx) {
   const { message } = response;
   const { tools, messages, reporter, hookCtx, gate, repeatTracker } = ctx;
   const toolEvents = [];
+  // Cut off by the output-loop guard (specs/output-loop-guard.yaml): not an
+  // answer, and any tool-call drafts were already dropped as incomplete.
+  if (response.finishReason === 'repetition' && response.repetition) {
+    appendLoopedResponse(message, response.repetition, messages);
+    return {
+      completed: false,
+      finalText: '',
+      usedTools: false,
+      looped: response.repetition,
+    };
+  }
   if (response.finishReason === 'length') {
     appendTruncatedResponse(message, messages);
     reporter.notice(
@@ -472,11 +599,21 @@ export async function processModelResponse(response, ctx) {
   if (native > 0 || recovered) {
     return { completed: false, finalText: '', usedTools: true, toolEvents };
   }
-  return {
-    completed: true,
-    finalText: /** @type {string} */ (message.content) || '',
-    usedTools: false,
-  };
+  const text = /** @type {string} */ (message.content) || '';
+  // No text and no tool call is not a final answer (specs/harness.yaml); the
+  // loop nudges the model and eventually stops with "empty-response".
+  if (!text.trim()) {
+    return { completed: false, finalText: '', usedTools: false, empty: true };
+  }
+  return { completed: true, finalText: text, usedTools: false };
+}
+
+function appendLoopedResponse(message, repetition, messages) {
+  const content = /** @type {string} */ (message.content) || '';
+  if (content.trim()) {
+    messages.push({ role: 'assistant', content });
+  }
+  messages.push({ role: 'user', content: loopedReplyNudge(repetition) });
 }
 
 function appendTruncatedResponse(message, messages) {

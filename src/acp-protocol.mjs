@@ -45,7 +45,12 @@ export function stopReasonFor(stoppedReason, cancelled) {
   ) {
     return 'max_turn_requests';
   }
-  if (stoppedReason === 'error') {
+  // Each means the turn produced no answer; end_turn would read as one.
+  if (
+    stoppedReason === 'error' ||
+    stoppedReason === 'empty-response' ||
+    stoppedReason === 'output-loop'
+  ) {
     return 'refusal';
   }
   return 'end_turn';

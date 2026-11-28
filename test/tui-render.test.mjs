@@ -1,13 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-
-import {
-  createTuiState,
-  pushLine,
-  setApproval,
-  setPhase,
-  setRunning,
-} from '../src/tui-state.mjs';
 import {
   displayWidth,
   renderFrame,
@@ -15,6 +7,13 @@ import {
   truncateAnsi,
   wrapAnsi,
 } from '../src/tui-render.mjs';
+import {
+  createTuiState,
+  pushLine,
+  setApproval,
+  setPhase,
+  setRunning,
+} from '../src/tui-state.mjs';
 
 const RED = '\x1b[31m';
 const RESET = '\x1b[0m';
@@ -136,12 +135,57 @@ describe('renderFrame', () => {
     assert.ok(!frame.includes('enter: send'), 'replaces the static hint');
   });
 
-  it('caps overflowing suggestions with an ellipsis on one row', () => {
+  /** Frame rows as plain text, top to bottom. */
+  function frameRows(frame) {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: row-position CSI
+    const rowStart = /\x1b\[\d+;1H/;
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: any CSI escape
+    const csi = /\x1b\[[0-9;?]*[a-zA-Z]/g;
+    return frame
+      .split(rowStart)
+      .slice(1)
+      .map((row) => row.replace(csi, ''));
+  }
+
+  it('an overflowing suggestion list wraps onto extra rows taken from the scrollback pane', () => {
     const state = createTuiState();
+    state.skills = ['some-skill', 'review-diff'];
     state.input = '/';
     state.cursor = 1;
-    const frame = renderFrame(state, { rows: 10, cols: 24 }, 0);
-    assert.ok(frame.includes('…'), 'overflow is elided');
+    const rows = frameRows(renderFrame(state, { rows: 24, cols: 80 }, 0));
+    assert.equal(rows.length, 24);
+    const hint = rows.slice(-4).join('\n');
+    assert.ok(hint.includes('/help'), 'built-ins are listed');
+    assert.ok(hint.includes('/some-skill'), 'skills follow the built-ins');
+    assert.ok(hint.includes('/review-diff'));
+    assert.ok(!hint.includes('…'), 'everything fits within the cap');
+    const inputRow = rows.findIndex((row) => row.startsWith('› /'));
+    assert.ok(inputRow < 22, 'input moved up to make room');
+    assert.match(rows[inputRow - 1], /^─+$/, 'separator sits above the input');
+  });
+
+  it('a suggestion list past maxSuggestionRows is capped with an ellipsis on the last row', () => {
+    const state = createTuiState({ maxSuggestionRows: 2 });
+    state.input = '/';
+    state.cursor = 1;
+    const rows = frameRows(renderFrame(state, { rows: 24, cols: 40 }, 0));
+    assert.ok(rows[23].endsWith('…'), 'last row is elided');
+    assert.ok(!rows[22].endsWith('…'));
+    assert.ok(rows[21].startsWith('› /'), 'two hint rows, input just above');
+    assert.ok(rows[23].length <= 40);
+  });
+
+  it('the suggestion rows never squeeze the scrollback pane below one row', () => {
+    const state = createTuiState({ maxSuggestionRows: 10 });
+    pushLine(state, 'kept line');
+    state.input = '/';
+    state.cursor = 1;
+    const rows = frameRows(renderFrame(state, { rows: 6, cols: 20 }, 0));
+    assert.equal(rows.length, 6);
+    assert.ok(rows[1].includes('kept line'), 'one scrollback row survives');
+    assert.match(rows[2], /^─+$/);
+    assert.ok(rows[3].startsWith('› /'));
+    assert.ok(rows[5].endsWith('…'), 'capped at the two rows left');
   });
 
   it('restores the static hint once the command word is settled', () => {

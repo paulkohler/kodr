@@ -10,17 +10,24 @@
  * buffer.
  */
 
-import { attachTuiInput, MOUSE_ON, MOUSE_OFF } from './tui-input.mjs';
-import { formatDoctorReport, formatNotice } from './format.mjs';
 import { runDoctorChecks } from './doctor.mjs';
+import { formatDoctorReport, formatNotice } from './format.mjs';
 import { run } from './harness.mjs';
 import { resolveProviderName } from './provider.mjs';
 import { runShell } from './shell.mjs';
+import { discoverSkills } from './skills.mjs';
 import {
-  PROMPT_ECHO,
   completeCommand,
   dispatchCommand,
+  PROMPT_ECHO,
 } from './tui-commands.mjs';
+import {
+  ALT_SCROLL_OFF,
+  ALT_SCROLL_ON,
+  attachTuiInput,
+  MOUSE_OFF,
+  MOUSE_ON,
+} from './tui-input.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
 import {
@@ -53,7 +60,10 @@ const QUIT_CONFIRM_MS = 3000;
  * injected only by the in-process driver test (test/tui-driver.test.mjs).
  * @typedef {import('./harness.mjs').RunOptions & {
  *   quitConfirmMs?: number,
+ *   maxSuggestionRows?: number,
  *   wheelScrollLines?: number,
+ *   arrowScrollLines?: number,
+ *   mouse?: boolean,
  *   mouseEscapeTimeoutMs?: number,
  *   maxMouseSequenceLength?: number,
  *   stdin?: NodeJS.ReadableStream,
@@ -76,7 +86,10 @@ export function runTui(firstPrompt, options) {
   const stdout = /** @type {import('node:tty').WriteStream} */ (
     options.stdout || process.stdout
   );
-  const state = createTuiState({ model: options.model });
+  const state = createTuiState({
+    model: options.model,
+    maxSuggestionRows: options.maxSuggestionRows,
+  });
 
   let lastMessages = options.priorMessages || null;
   let busy = false;
@@ -96,9 +109,13 @@ export function runTui(firstPrompt, options) {
   // so /model, /test, /approve, and /reasoning take effect on the next turn.
   const session = {
     provider: resolveProviderName(options.provider),
-    model: options.model || state.model,
+    // Only a chosen model (--model or /model). Unset, each run resolves the
+    // provider's loaded/default model; the header's placeholder is display
+    // only and must never be sent as a model id (specs/tui.yaml).
+    model: options.model,
     testCommand: options.testCommand,
     approveCommands: Boolean(options.approveCommands),
+    mouse: Boolean(options.mouse),
     reasoning: Boolean(options.reasoning),
     reasoningSupported: resolveProviderName(options.provider) === 'openrouter',
     contextWindow: options.contextWindow,
@@ -127,6 +144,18 @@ export function runTui(firstPrompt, options) {
   }
 
   const reporter = createTuiReporter(state, requestRender);
+
+  // Skill names for /help and the slash autocomplete
+  // (specs/tui-slash-commands.yaml). Re-read after every run so a skill added
+  // mid-session appears after the next turn; a failed read keeps the old list.
+  function refreshSkills() {
+    discoverSkills(options.cwd || '.')
+      .then((skills) => {
+        state.skills = skills.map((skill) => skill.name);
+        requestRender();
+      })
+      .catch(() => {});
+  }
 
   function confirm(call) {
     return new Promise((resolve) => {
@@ -167,9 +196,10 @@ export function runTui(firstPrompt, options) {
       const result = await run(prompt, buildRunOptions());
       lastMessages = result.messages;
       session.messages = result.messages || [];
+      // Show the model the run actually used; leave session.model unset so the
+      // next run resolves again (a model swapped in LM Studio is picked up).
       if (result.metadata?.model) {
         state.model = result.metadata.model;
-        session.model = result.metadata.model;
       }
     } catch (err) {
       pushLine(state, formatNotice(`run failed: ${err.message}`));
@@ -179,6 +209,7 @@ export function runTui(firstPrompt, options) {
       busy = false;
       currentAbort = null;
       setRunning(state, false);
+      refreshSkills();
       requestRender();
       const queued = dequeue(state);
       if (queued) {
@@ -292,6 +323,11 @@ export function runTui(firstPrompt, options) {
       scroll(-Infinity);
     } else if (key.ctrl && key.name === 'end') {
       scroll(Infinity);
+    } else if (key.name === 'up') {
+      // Also the wheel, via alternate-scroll mode while mouse capture is off.
+      scroll(-(options.arrowScrollLines ?? 1));
+    } else if (key.name === 'down') {
+      scroll(options.arrowScrollLines ?? 1);
     } else {
       return false;
     }
@@ -330,6 +366,8 @@ export function runTui(firstPrompt, options) {
       showDiff();
     } else if (outcome.effect === 'doctor') {
       showDoctor();
+    } else if (outcome.effect === 'mouse') {
+      stdout.write(mouseMode());
     }
   }
 
@@ -376,6 +414,15 @@ export function runTui(firstPrompt, options) {
     requestRender();
   }
 
+  // Escape for the current mouse-capture setting: reporting on, or off with
+  // the wheel left to alternate-scroll (specs/tui.yaml).
+  function mouseMode() {
+    if (session.mouse) {
+      return MOUSE_ON;
+    }
+    return MOUSE_OFF;
+  }
+
   function handleApprovalKey(str, key) {
     if (str === 'y' || str === 'Y') {
       resolveApproval(true);
@@ -415,7 +462,7 @@ export function runTui(firstPrompt, options) {
   // Tab completes a partially-typed slash command in place (see
   // src/tui-commands.mjs completeCommand); a no-op for anything else.
   function completeInput() {
-    const completed = completeCommand(state.input);
+    const completed = completeCommand(state.input, state.skills);
     if (completed !== state.input) {
       setInput(state, completed);
     }
@@ -449,7 +496,7 @@ export function runTui(firstPrompt, options) {
     }
     stdin.pause();
     // Show cursor, reset scroll region, leave the alternate screen.
-    stdout.write(`${MOUSE_OFF}\x1b[?25h\x1b[r\x1b[?1049l`);
+    stdout.write(`${MOUSE_OFF}${ALT_SCROLL_OFF}\x1b[?25h\x1b[r\x1b[?1049l`);
     process.removeListener('SIGTERM', onTerm);
     process.removeListener('exit', cleanup);
     process.removeListener('uncaughtException', onFatal);
@@ -498,8 +545,9 @@ export function runTui(firstPrompt, options) {
   process.on('uncaughtException', onFatal);
   process.on('unhandledRejection', onFatal);
 
-  stdout.write(`\x1b[?1049h\x1b[?25l${MOUSE_ON}`);
+  stdout.write(`\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}`);
   draw();
+  refreshSkills();
 
   if (firstPrompt?.trim()) {
     submitLine(firstPrompt.trim());

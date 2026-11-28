@@ -9,13 +9,13 @@
  * binary pass/fail.
  */
 
-import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile, rm, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { request } from 'node:http';
 import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
 
 import { run } from '../src/harness.mjs';
 import { heal } from '../src/heal.mjs';
@@ -224,3 +224,47 @@ function runCli(args) {
     child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
+
+// specs/skill-slash-commands.yaml: a `/<skill> <args>` prompt injects the
+// skill body, so the model should act on it directly -- no load_skill round
+// trip -- and use the arguments as the task.
+describe('skill slash command eval', {
+  skip: !(await lmStudioAvailable()) && 'LM Studio not available',
+}, () => {
+  let tmpDir;
+
+  before(async () => {
+    tmpDir = await mkdtemp(join(tmpdir(), 'kodr-eval-skill-'));
+    const dir = join(tmpDir, '.claude', 'skills', 'stamp');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'SKILL.md'),
+      '---\nname: stamp\ndescription: Write a stamp file\n---\n' +
+        'Create a file named stamp.txt in the workspace root whose entire ' +
+        'content is the ARGUMENTS text, exactly, on one line. Do nothing else.\n',
+    );
+  });
+
+  after(async () => {
+    if (tmpDir) {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('follows the injected skill without calling load_skill first', {
+    timeout: 120_000,
+  }, async () => {
+    const result = await run('/stamp kodr-7731', {
+      cwd: tmpDir,
+      baseUrl: LM_STUDIO_URL,
+      quiet: true,
+    });
+
+    const content = await readFile(join(tmpDir, 'stamp.txt'), 'utf8');
+    assert.match(content, /kodr-7731/);
+    const calledLoadSkill = result.messages.some((m) =>
+      (m.tool_calls || []).some((c) => c.function?.name === 'load_skill'),
+    );
+    assert.equal(calledLoadSkill, false, 'should not need load_skill');
+  });
+});

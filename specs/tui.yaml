@@ -46,9 +46,16 @@ constraints:
   - >
     Layout, top to bottom: a one-line status header (model, phase, tokens,
     cost, elapsed, status), a scrollback pane, a separator, the input line,
-    and a hint line. Scrollback is stored as logical (unwrapped) lines and
+    and a hint area -- one line, growing to a few while slash-command
+    suggestions overflow it (specs/tui-slash-commands.yaml). Scrollback is stored as logical (unwrapped) lines and
     wrapped to the current width at render time; ANSI escapes are treated as
     zero display width so wrapping and truncation count real columns.
+  - >
+    The TUI sends a model id to run() only when one was chosen (--model or
+    /model); otherwise run() resolves the loaded model as the CLI does. The
+    header's "model" placeholder was being sent as the model id, so LM Studio
+    served whatever was loaded while every run record said model "model".
+    The header shows the resolved id once a run reports it.
   - >
     Rendering is throttled: streamed tokens accumulate and trigger at most one
     full-frame redraw per animation frame (~16ms), never one redraw per token.
@@ -64,12 +71,28 @@ constraints:
     and terminal resize. The separator shows lines below and the return-to-live
     shortcut; input, header, approval prompts, and quit hints remain visible.
   - >
-    Mouse reporting (1000 and SGR 1006) is enabled for the session and disabled
-    on every cleanup path. Vertical wheel events scroll three display rows
-    by default (options.wheelScrollLines overrides); keyboard scrolling and
-    wheel scrolling also work during approval. Shift-drag selection is left
-    to the terminal. Click, release, motion, and horizontal wheel reports do
-    not edit the prompt or answer approvals.
+    Mouse capture is off by default, so the terminal's own click-drag
+    selection and copy work on everything the TUI draws. Mouse reporting
+    (1000 and SGR 1006) used to be on for the whole session to catch the
+    wheel, and with it on the terminal hands every drag to the app instead of
+    selecting: on macOS the bypass is Option-drag in iTerm2, not the xterm
+    Shift-drag the TUI advertised, so in practice text could not be copied
+    out at all.
+  - >
+    The wheel still scrolls by default through alternate-scroll mode (1007):
+    in the alternate screen the terminal turns wheel motion into Up/Down
+    arrow keys, and Up/Down scroll the output pane one display row each
+    (options.arrowScrollLines overrides). The prompt is single-line, so the
+    vertical arrows had no editing job to lose.
+  - >
+    `/mouse` (specs/tui-slash-commands.yaml) toggles mouse capture for the
+    session, and options.mouse starts with it on. While captured, vertical
+    wheel events scroll three display rows by default
+    (options.wheelScrollLines overrides) and selection needs the terminal's
+    bypass modifier. Click, release, motion, and horizontal wheel reports do
+    not edit the prompt or answer approvals. Keyboard, arrow, and wheel
+    scrolling all work during approval. Mouse reporting and alternate-scroll
+    are both disabled on every cleanup path, whichever was on.
   - >
     Mouse reports are filtered before readline decodes keys, including SGR and
     legacy reports split across input chunks. Malformed mouse reports are
@@ -143,6 +166,7 @@ tests:
     - incomplete escapes expire and input cleanup removes timers and listeners
     - completed output wrapping is reused until terminal width changes
     - createTuiState starts idle with empty scrollback and input
+    - the TUI omits the model from run options until one is chosen
     - pushLine appends a logical line to scrollback
     - addToken accumulates streamed text and flushStream moves it into scrollback as lines
     - setPhase updates the current phase
@@ -172,6 +196,9 @@ tests:
     - the tui reporter renders Markdown in streamed assistant text on flush
   integration:
     - wheel and keyboard scrolling navigate real frames without modifying the prompt
-    - mouse modes are enabled on entry and disabled on quit and fatal cleanup with no later redraw
+    - Up/Down arrows scroll the output pane without modifying the prompt
+    - mouse capture is off and alternate-scroll is on at entry, so terminal selection works by default
+    - /mouse turns mouse capture on and off at runtime
+    - mouse modes are disabled on quit and fatal cleanup with no later redraw
     - driving runTui with injected streams, typing /help lists the commands and /quit exits cleanly
     - typing a partial command shows autocomplete, and two Ctrl-C are needed to quit

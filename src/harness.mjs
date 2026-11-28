@@ -61,14 +61,14 @@ import {
   reviewSwapEnabled,
   runReview,
 } from './review.mjs';
-import { discoverSkills } from './skills.mjs';
+import { discoverSkills, expandSkillCommand } from './skills.mjs';
 import {
   isCostBudgetExceeded,
   isRunBudgetExceeded,
   MAX_TOOL_TURNS,
   maxCostUsd,
-  maxRepeatToolCycles,
   maxRepeatToolCycleLength,
+  maxRepeatToolCycles,
   remainingRunBudgetMs,
   runCancelled,
   runToolLoop,
@@ -106,6 +106,8 @@ export {
  * @property {string[]} envPassthrough
  * @property {number} contextWindow
  * @property {string} startedAt
+ * @property {{ name: string, path: string }} [skill] - Set when the prompt
+ *   was a `/<skill-name>` invocation (specs/skill-slash-commands.yaml)
  */
 
 /**
@@ -148,6 +150,17 @@ export {
  *   disables, also KODR_MAX_REPEAT_TOOL_ERRORS)
  * @param {number} [options.maxRepeatToolCycles] - Repeated successful tool-call
  *   cycles before stopping (default 2 additional repeats; 0 disables)
+ * @param {number} [options.maxEmptyReplies] - Consecutive empty replies nudged
+ *   before stopping with "empty-response" (default 2, also
+ *   KODR_MAX_EMPTY_REPLIES; 0 stops at the first)
+ * @param {number} [options.maxOutputRepeats] - Output-loop guard threshold
+ *   (default 8, also KODR_MAX_OUTPUT_REPEATS; 0 disables); see
+ *   specs/output-loop-guard.yaml
+ * @param {number} [options.outputLoopProbeChars] - Tail length the guard compares
+ * @param {number} [options.outputLoopWindowChars] - Recent text the guard searches
+ * @param {number} [options.maxLoopedReplies] - Consecutive looped replies
+ *   answered before stopping with "output-loop" (default 2, also
+ *   KODR_MAX_LOOPED_REPLIES; 0 stops at the first)
  * @param {number} [options.maxRepeatToolCycleLength] - Largest successful
  *   tool-call cycle to detect (default 4 tool turns)
  * @param {boolean} [options.noZdr] - Disable OpenRouter Zero Data Retention routing
@@ -524,7 +537,13 @@ export async function run(prompt, options) {
     reporter,
   });
 
-  messages.push({ role: 'user', content: prompt });
+  // `/<skill-name> [args]` expands to the skill's body plus the arguments
+  // (specs/skill-slash-commands.yaml). Checked after /compact above, so a
+  // skill can never shadow the built-in; the raw prompt stays in metadata.
+  messages.push({
+    role: 'user',
+    content: await taskContent({ cwd, prompt, metadata, reporter }),
+  });
 
   let result;
   try {
@@ -541,6 +560,11 @@ export async function run(prompt, options) {
       maxToolTurns,
       maxRepeatToolErrors: options.maxRepeatToolErrors,
       maxRepeatToolCycles: options.maxRepeatToolCycles,
+      maxEmptyReplies: options.maxEmptyReplies,
+      maxOutputRepeats: options.maxOutputRepeats,
+      outputLoopProbeChars: options.outputLoopProbeChars,
+      outputLoopWindowChars: options.outputLoopWindowChars,
+      maxLoopedReplies: options.maxLoopedReplies,
       maxRepeatToolCycleLength: options.maxRepeatToolCycleLength,
       contextWindow,
       toolHooks: toolHookSets,
@@ -686,6 +710,11 @@ export async function run(prompt, options) {
           maxToolTurns,
           maxRepeatToolErrors: options.maxRepeatToolErrors,
           maxRepeatToolCycles: options.maxRepeatToolCycles,
+          maxEmptyReplies: options.maxEmptyReplies,
+          maxOutputRepeats: options.maxOutputRepeats,
+          outputLoopProbeChars: options.outputLoopProbeChars,
+          outputLoopWindowChars: options.outputLoopWindowChars,
+          maxLoopedReplies: options.maxLoopedReplies,
           maxRepeatToolCycleLength: options.maxRepeatToolCycleLength,
           contextWindow,
           toolHooks: toolHookSets,
@@ -917,6 +946,28 @@ export async function run(prompt, options) {
 
   await disposeIncidentTracking();
   return result;
+}
+
+/**
+ * The task's user-message content: the raw prompt, or -- when it is a
+ * `/<skill-name> [args]` invocation of a discovered skill -- the expanded
+ * skill. On expansion, records { name, path } as metadata.skill and reports
+ * which root's copy ran.
+ * @param {object} params
+ * @param {string} params.cwd
+ * @param {string} params.prompt
+ * @param {Record<string, any>} params.metadata - Run metadata; mutated
+ * @param {import('./reporter.mjs').Reporter} params.reporter
+ * @returns {Promise<string>}
+ */
+async function taskContent({ cwd, prompt, metadata, reporter }) {
+  const invocation = await expandSkillCommand(cwd, prompt);
+  if (!invocation) {
+    return prompt;
+  }
+  metadata.skill = { name: invocation.skill, path: invocation.path };
+  reporter.notice(`skill: ${invocation.skill} (${invocation.path})`);
+  return invocation.content;
 }
 
 /**
@@ -1533,6 +1584,12 @@ function formatStopReason(stoppedReason, maxToolTurns) {
   }
   if (stoppedReason === 'stuck') {
     return 'stopped: the model repeated a tool-call cycle or repeated failed calls';
+  }
+  if (stoppedReason === 'empty-response') {
+    return 'stopped: the model kept replying with no text and no tool call';
+  }
+  if (stoppedReason === 'output-loop') {
+    return 'stopped: the model kept getting stuck repeating itself';
   }
   return `stopped after ${maxToolTurns} tool turns`;
 }

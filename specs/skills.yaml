@@ -22,14 +22,18 @@ outputs:
     description: Error message if a skill load failed
 
 constraints:
-  - Skills live under .kodr/skills/<dir>/SKILL.md
+  - >
+    Skills live under <root>/<dir>/SKILL.md for each of .kodr/skills,
+    .agents/skills, and .claude/skills, first root winning a name collision
+    (specs/skill-slash-commands.yaml, which also covers `/<skill-name>`
+    invocation)
   - Frontmatter is a leading --- block of simple key:value pairs
   - Only name and description are read from frontmatter
   - Missing name falls back to the skill directory name
   - Frontmatter values may be single- or double-quoted
   - The markdown body after the frontmatter is the skill instructions
   - The body is preserved verbatim — indentation and whitespace are not trimmed
-  - Discovery returns only name and description, never the body
+  - Discovery returns name, description, and the workspace-relative skill directory, never the body
   - load_skill matches a skill by its frontmatter name (or directory name)
   - load_skill returns on the first name match without reading every skill
   - Skill paths are path-jailed within the workspace root

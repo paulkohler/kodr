@@ -28,6 +28,13 @@ const DEFAULT_MAX_TURNS = 3;
  *   the heal turn's loop gives up (forwarded to runToolLoop)
  * @param {number} [params.maxRepeatToolCycles] - Repeated successful cycles
  *   before stopping (forwarded to runToolLoop)
+ * @param {number} [params.maxEmptyReplies] - Consecutive empty replies nudged
+ *   before stopping (forwarded to runToolLoop)
+ * @param {number} [params.maxOutputRepeats] - Output-loop guard threshold (forwarded to runToolLoop)
+ * @param {number} [params.outputLoopProbeChars] - Forwarded to runToolLoop
+ * @param {number} [params.outputLoopWindowChars] - Forwarded to runToolLoop
+ * @param {number} [params.maxLoopedReplies] - Consecutive looped replies
+ *   answered before stopping (forwarded to runToolLoop)
  * @param {number} [params.maxRepeatToolCycleLength] - Largest cycle length
  *   to detect (forwarded to runToolLoop)
  * @param {number} [params.contextWindow] - Max context window in tokens (0 disables compaction)
@@ -63,6 +70,11 @@ export async function heal(params) {
     maxRepeatToolErrors,
     maxRepeatToolCycles,
     maxRepeatToolCycleLength,
+    maxEmptyReplies,
+    maxOutputRepeats,
+    outputLoopProbeChars,
+    outputLoopWindowChars,
+    maxLoopedReplies,
     contextWindow = 0,
     compactThreshold,
     toolHooks,
@@ -114,6 +126,11 @@ ${lastOutput}
       maxRepeatToolErrors,
       maxRepeatToolCycles,
       maxRepeatToolCycleLength,
+      maxEmptyReplies,
+      maxOutputRepeats,
+      outputLoopProbeChars,
+      outputLoopWindowChars,
+      maxLoopedReplies,
       contextWindow,
       compactThreshold,
       toolHooks,

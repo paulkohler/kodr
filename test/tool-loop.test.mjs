@@ -6,21 +6,24 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { abortError } from '../src/model.mjs';
 import { createNullReporter } from '../src/reporter.mjs';
-import { createCaptureReporter } from './capture-reporter.mjs';
 import {
+  EMPTY_REPLY_NUDGE,
   executeNativeToolCalls,
   executeRecoveredTextToolCall,
   formatToolResultForModel,
   isCostBudgetExceeded,
   MAX_TOOL_TURNS,
   maxCostUsd,
-  maxRepeatToolCycles,
+  maxEmptyReplies,
+  maxLoopedReplies,
   maxRepeatToolCycleLength,
+  maxRepeatToolCycles,
   maxRepeatToolErrors,
   recoverTextToolCall,
   runToolLoop,
 } from '../src/tool-loop.mjs';
 import { createToolRegistry } from '../src/tools/index.mjs';
+import { createCaptureReporter } from './capture-reporter.mjs';
 
 let tmpDir;
 
@@ -1087,6 +1090,250 @@ describe('maxRepeatToolErrors', () => {
   it('treats 0 as an explicit disable', () => {
     delete process.env[envKey];
     assert.equal(maxRepeatToolErrors(0), 0);
+  });
+});
+
+describe('empty replies', () => {
+  const noTools = /** @type {any} */ ({
+    definitions: () => [],
+    dispatch: async () => ({ ok: true }),
+  });
+  /** @param {string} content */
+  const textTurn = (content) => ({
+    message: { role: 'assistant', content },
+    usage: { prompt: 1, completion: 1 },
+  });
+
+  it('an empty reply is answered with a continue message instead of completing the run', async () => {
+    const client = scriptedClient([textTurn(''), textTurn('the report')]);
+    const messages = [{ role: 'user', content: 'go' }];
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages,
+      tools: noTools,
+    });
+    assert.equal(loop.stoppedReason, 'complete');
+    assert.equal(loop.finalText, 'the report');
+    assert.equal(client.calls.length, 2);
+    const nudge = messages.findIndex((m) => m.content === EMPTY_REPLY_NUDGE);
+    assert.equal(messages[nudge - 1].role, 'assistant');
+    assert.equal(messages[nudge].role, 'user');
+  });
+
+  it('consecutive empty replies past maxEmptyReplies stop with stoppedReason "empty-response"', async () => {
+    const client = scriptedClient([textTurn('  \n')]); // whitespace forever
+    const { reporter, events } = createCaptureReporter();
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      reporter,
+      maxEmptyReplies: 2,
+    });
+    assert.equal(loop.stoppedReason, 'empty-response');
+    assert.equal(loop.completed, false);
+    assert.equal(client.calls.length, 3, 'two nudges, then stop on the third');
+    assert.ok(
+      events.some(
+        (e) =>
+          e.type === 'notice' && /3 times in a row/.test(String(e.payload)),
+      ),
+    );
+  });
+
+  it('maxEmptyReplies 0 stops at the first empty reply', async () => {
+    const client = scriptedClient([textTurn('')]);
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      maxEmptyReplies: 0,
+    });
+    assert.equal(loop.stoppedReason, 'empty-response');
+    assert.equal(client.calls.length, 1);
+  });
+
+  it('a non-empty reply resets the empty-reply count', async () => {
+    const client = scriptedClient([
+      textTurn(''),
+      toolCallTurn('list_files', {}),
+      textTurn(''),
+      textTurn('done'),
+    ]);
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      maxEmptyReplies: 1,
+    });
+    assert.equal(loop.stoppedReason, 'complete');
+    assert.equal(loop.finalText, 'done');
+  });
+
+  it('maxEmptyReplies prefers the option, then KODR_MAX_EMPTY_REPLIES, then the default', () => {
+    const original = process.env.KODR_MAX_EMPTY_REPLIES;
+    try {
+      process.env.KODR_MAX_EMPTY_REPLIES = '7';
+      assert.equal(maxEmptyReplies(1), 1);
+      assert.equal(maxEmptyReplies(undefined), 7);
+      delete process.env.KODR_MAX_EMPTY_REPLIES;
+      assert.equal(maxEmptyReplies(undefined), 2);
+    } finally {
+      if (original === undefined) {
+        delete process.env.KODR_MAX_EMPTY_REPLIES;
+      } else {
+        process.env.KODR_MAX_EMPTY_REPLIES = original;
+      }
+    }
+  });
+});
+
+describe('looped replies (output-loop guard)', () => {
+  const noTools = /** @type {any} */ ({
+    definitions: () => [],
+    dispatch: async () => ({ ok: true }),
+  });
+  const passage =
+    'Hmm, maybe the null check belongs in the caller. Let me look again. ';
+  /** @param {string} content */
+  const loopedTurn = (content) => ({
+    message: { role: 'assistant', content },
+    usage: { prompt: 0, completion: 0 },
+    finishReason: 'repetition',
+    repetition: {
+      field: 'reasoning',
+      repeats: 8,
+      period: passage.length,
+      passage,
+      loopStart: 10,
+    },
+  });
+  /** @param {string} content */
+  const textTurn = (content) => ({
+    message: { role: 'assistant', content },
+    usage: { prompt: 1, completion: 1 },
+  });
+
+  it('passes the output-loop guard config to every chat request', async () => {
+    const client = scriptedClient([textTurn('done')]);
+    await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      maxOutputRepeats: 5,
+      outputLoopProbeChars: 100,
+    });
+    assert.deepEqual(client.calls[0].outputLoop, {
+      repeats: 5,
+      probeChars: 100,
+      windowChars: 32768,
+    });
+  });
+
+  it('a looped reply is answered with a move-on message quoting the repeated passage instead of completing the run', async () => {
+    const client = scriptedClient([
+      loopedTurn('partial notes'),
+      textTurn('the report'),
+    ]);
+    const messages = [{ role: 'user', content: 'go' }];
+    const { reporter, events } = createCaptureReporter();
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages,
+      tools: noTools,
+      reporter,
+    });
+    assert.equal(loop.stoppedReason, 'complete');
+    assert.equal(loop.finalText, 'the report');
+    const nudge = messages.find(
+      (m) => m.role === 'user' && /cut off/.test(String(m.content)),
+    );
+    assert.ok(nudge, 'a move-on message was sent');
+    assert.ok(String(nudge.content).includes(passage.trim()));
+    assert.ok(/Do not re-deliberate/.test(String(nudge.content)));
+    assert.ok(
+      messages.some(
+        (m) => m.role === 'assistant' && m.content === 'partial notes',
+      ),
+      'pre-loop content is kept as the assistant turn',
+    );
+    assert.ok(
+      events.some(
+        (e) => e.type === 'notice' && /output looped/.test(String(e.payload)),
+      ),
+    );
+  });
+
+  it('an empty pre-loop reply adds no empty assistant turn', async () => {
+    const client = scriptedClient([loopedTurn(''), textTurn('ok')]);
+    const messages = [{ role: 'user', content: 'go' }];
+    await runToolLoop({ client, modelId: 'm', messages, tools: noTools });
+    assert.equal(messages[1].role, 'user');
+    assert.ok(/cut off/.test(String(messages[1].content)));
+  });
+
+  it('consecutive looped replies past maxLoopedReplies stop with stoppedReason "output-loop"', async () => {
+    const client = scriptedClient([loopedTurn('')]);
+    const { reporter, events } = createCaptureReporter();
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      reporter,
+      maxLoopedReplies: 2,
+    });
+    assert.equal(loop.stoppedReason, 'output-loop');
+    assert.equal(loop.completed, false);
+    assert.equal(client.calls.length, 3);
+    assert.ok(
+      events.some(
+        (e) =>
+          e.type === 'notice' &&
+          /looped 3 times in a row/.test(String(e.payload)),
+      ),
+    );
+  });
+
+  it('a reply that does not loop resets the looped-reply count', async () => {
+    const client = scriptedClient([
+      loopedTurn(''),
+      toolCallTurn('list_files', {}),
+      loopedTurn(''),
+      textTurn('done'),
+    ]);
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [{ role: 'user', content: 'go' }],
+      tools: noTools,
+      maxLoopedReplies: 1,
+    });
+    assert.equal(loop.stoppedReason, 'complete');
+    assert.equal(loop.finalText, 'done');
+  });
+
+  it('maxLoopedReplies prefers the option, then KODR_MAX_LOOPED_REPLIES, then the default', () => {
+    const original = process.env.KODR_MAX_LOOPED_REPLIES;
+    try {
+      process.env.KODR_MAX_LOOPED_REPLIES = '4';
+      assert.equal(maxLoopedReplies(0), 0);
+      assert.equal(maxLoopedReplies(undefined), 4);
+      delete process.env.KODR_MAX_LOOPED_REPLIES;
+      assert.equal(maxLoopedReplies(undefined), 2);
+    } finally {
+      if (original === undefined) {
+        delete process.env.KODR_MAX_LOOPED_REPLIES;
+      } else {
+        process.env.KODR_MAX_LOOPED_REPLIES = original;
+      }
+    }
   });
 });
 

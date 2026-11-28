@@ -6,6 +6,7 @@
 
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { createLoopDetector } from './output-loop.mjs';
 import { splitThinking } from './think.mjs';
 
 export const DEFAULT_BASE_URL = 'http://localhost:1234/v1';
@@ -30,7 +31,7 @@ export function maxOutputTokens(option) {
 
 /**
  * @typedef {object} ModelClient
- * @property {(params: object) => Promise<{ message: object, usage: object, retries: number, finishReason: string|null }>} chat
+ * @property {(params: object) => Promise<{ message: object, usage: object, retries: number, finishReason: string|null, repetition?: { field: string, repeats: number, period: number, passage: string, loopStart: number } }>} chat
  * @property {() => Promise<Array<{ id: string, context_length?: number }>>} models
  * @property {() => Promise<string>} resolveModel
  * @property {() => Promise<Array>} richModels
@@ -99,7 +100,12 @@ export function createClient(options = {}) {
    *   fires the underlying socket is destroyed and the call rejects with an
    *   abort error (isAbortError), which the tool loop maps to a clean cancelled
    *   stop rather than a crash. Not retried.
-   * @returns {Promise<{ message: object, usage: object, retries: number, finishReason: string|null }>}
+   * @param {{ repeats: number, probeChars?: number, windowChars?: number }} [params.outputLoop]
+   *   Output-loop guard (specs/output-loop-guard.yaml): once the reasoning or
+   *   content tail repeats `repeats` times the request is destroyed and the
+   *   call resolves with finishReason "repetition", the pre-loop text, and a
+   *   `repetition` hit. Omitted or repeats 0 disables it.
+   * @returns {Promise<{ message: object, usage: object, retries: number, finishReason: string|null, repetition?: { field: string, repeats: number, period: number, passage: string, loopStart: number } }>}
    */
   async function chat(params) {
     /** @type {{ model: string, messages: Array, stream: boolean, stream_options: { include_usage: boolean }, tools?: Array, max_tokens?: number }} */
@@ -141,6 +147,7 @@ export function createClient(options = {}) {
         heartbeatMs: params.heartbeatMs,
         onHeartbeat: params.onHeartbeat,
         onDebug: params.onDebug,
+        outputLoop: params.outputLoop,
       },
       maxRetries,
       headers,
@@ -274,10 +281,21 @@ function joinReasoning(streamed, inline) {
   return parts.join('\n\n');
 }
 
-function createAssembler(onToken, onToolCall) {
+/**
+ * @param {function} [onToken]
+ * @param {function} [onToolCall]
+ * @param {{ repeats: number, probeChars?: number, windowChars?: number }} [outputLoop]
+ *   Output-loop guard config; reasoning and content are watched separately,
+ *   tool-call arguments never.
+ */
+function createAssembler(onToken, onToolCall, outputLoop) {
   let role = 'assistant';
   let content = '';
   let reasoning = '';
+  const contentLoop = createLoopDetector(outputLoop);
+  const reasoningLoop = createLoopDetector(outputLoop);
+  /** @type {{ field: string, repeats: number, period: number, passage: string, loopStart: number }|null} */
+  let looped = null;
   const reasoningDetails = [];
   const toolCalls = [];
   let finishReason = null;
@@ -317,10 +335,12 @@ function createAssembler(onToken, onToolCall) {
       if (onToken) {
         onToken(delta.content);
       }
+      noteLoop('content', contentLoop.feed(delta.content));
     }
 
     if (delta.reasoning) {
       reasoning += delta.reasoning;
+      noteLoop('reasoning', reasoningLoop.feed(delta.reasoning));
     }
 
     // DeepSeek, vLLM, and LM Studio's own reasoning parser use this name
@@ -328,6 +348,7 @@ function createAssembler(onToken, onToolCall) {
     // downstream sees one field regardless of which backend produced it.
     if (delta.reasoning_content) {
       reasoning += delta.reasoning_content;
+      noteLoop('reasoning', reasoningLoop.feed(delta.reasoning_content));
     }
 
     if (delta.reasoning_details) {
@@ -341,7 +362,16 @@ function createAssembler(onToken, onToolCall) {
     }
   }
 
+  function noteLoop(field, hit) {
+    if (hit && !looped) {
+      looped = { field, ...hit };
+    }
+  }
+
   function result() {
+    if (looped) {
+      return loopedResult();
+    }
     // A local thinking model has no reasoning field to stream into, so its
     // scratchpad arrives inline in content wrapped in <think> tags. Split it
     // here, the one place every caller funnels through, so nothing downstream
@@ -375,7 +405,31 @@ function createAssembler(onToken, onToolCall) {
     return { message, usage, finishReason };
   }
 
-  return { push, result };
+  // The loop was cut off mid-stream: keep only the text from before the loop
+  // began and drop tool-call drafts, which are incomplete by construction.
+  function loopedResult() {
+    let keptContent = content;
+    let keptReasoning = reasoning;
+    if (looped.field === 'content') {
+      keptContent = content.slice(0, looped.loopStart);
+    } else {
+      keptReasoning = reasoning.slice(0, looped.loopStart);
+    }
+    const split = splitThinking(keptContent);
+    const message = { role, content: split.visible };
+    const allReasoning = joinReasoning(keptReasoning, split.thinking);
+    if (allReasoning) {
+      message.reasoning = allReasoning;
+    }
+    return {
+      message,
+      usage,
+      finishReason: 'repetition',
+      repetition: { ...looped },
+    };
+  }
+
+  return { push, result, looped: () => looped !== null };
 }
 
 function pushToolCall(toolCalls, tc, onToolCall) {
@@ -406,10 +460,13 @@ function pushToolCall(toolCalls, tc, onToolCall) {
  * Assemble a complete response from an array of chunks.
  * Pure helper used by tests; the live path streams via createAssembler.
  */
-export function assembleResponse(chunks, onToken, onToolCall) {
-  const assembler = createAssembler(onToken, onToolCall);
+export function assembleResponse(chunks, onToken, onToolCall, outputLoop) {
+  const assembler = createAssembler(onToken, onToolCall, outputLoop);
   for (const chunk of chunks) {
     assembler.push(chunk);
+    if (assembler.looped()) {
+      break;
+    }
   }
   return assembler.result();
 }
@@ -502,7 +559,52 @@ async function streamRequestWithRetry(
 }
 
 function isRetryableError(err) {
-  return isRetryableServerError(err) || isRetryableConnectionError(err);
+  return (
+    isRetryableServerError(err) ||
+    isStreamError(err) ||
+    isRetryableConnectionError(err)
+  );
+}
+
+/**
+ * Whether an error is a backend failure reported inside a 2xx event stream
+ * (streamErrorFrom) -- the same crash class as a 5xx, so it is retried alike.
+ * @param {NodeJS.ErrnoException} [err]
+ * @returns {boolean}
+ */
+export function isStreamError(err) {
+  return err?.code === 'STREAM_ERROR';
+}
+
+/**
+ * Build the Error for an in-stream `{ error }` chunk. A multi-line message
+ * (LM Studio sends a whole Python traceback) is cut to its first and last
+ * non-empty lines -- the last is the actual exception, e.g. Metal
+ * out-of-memory; the full text stays in the --debug rawResponse.
+ * @param {string} url
+ * @param {string|{ message?: string }} error
+ * @returns {Error & { code: string }}
+ */
+export function streamErrorFrom(url, error) {
+  let text = '';
+  if (typeof error === 'string') {
+    text = error;
+  } else {
+    text = error?.message || JSON.stringify(error);
+  }
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let summary = lines.join(' ');
+  if (lines.length > 2) {
+    summary = `${lines[0]} … ${lines.at(-1)}`;
+  }
+  const err = /** @type {Error & { code: string }} */ (
+    new Error(`Stream error from ${url}: ${summary}`)
+  );
+  err.code = 'STREAM_ERROR';
+  return err;
 }
 
 /**
@@ -576,7 +678,11 @@ function streamRequest(url, body, timeout, callbacks, headers = {}, signal) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url);
     const payload = JSON.stringify(body);
-    const assembler = createAssembler(callbacks.onToken, callbacks.onToolCall);
+    const assembler = createAssembler(
+      callbacks.onToken,
+      callbacks.onToolCall,
+      callbacks.outputLoop,
+    );
     let settled = false;
     let req;
     let rawResponse = '';
@@ -656,6 +762,34 @@ function streamRequest(url, body, timeout, callbacks, headers = {}, signal) {
 
         let buffer = '';
         let sawSseData = false;
+        // The first `{ error }` chunk in the stream (LM Studio's `event: error`
+        // on a backend crash); reported instead of an empty message.
+        let streamError = null;
+
+        function consume(line) {
+          if (settled) {
+            return;
+          }
+          if (isSseDataLine(line)) {
+            sawSseData = true;
+          }
+          const chunk = parseSseLine(line);
+          if (!chunk) {
+            return;
+          }
+          if (chunk.error) {
+            streamError = streamError || chunk.error;
+            return;
+          }
+          assembler.push(chunk);
+          // Output loop (specs/output-loop-guard.yaml): stop paying for the
+          // repetition now -- the same teardown the timeout uses -- and
+          // resolve so the tool loop can redirect the model.
+          if (assembler.looped()) {
+            req.destroy();
+            finish(resolve, assembler.result());
+          }
+        }
 
         res.setEncoding('utf8');
         res.on('data', (text) => {
@@ -665,23 +799,15 @@ function streamRequest(url, body, timeout, callbacks, headers = {}, signal) {
           buffer = lines.pop() || '';
 
           for (const line of lines) {
-            if (isSseDataLine(line)) {
-              sawSseData = true;
-            }
-            const chunk = parseSseLine(line);
-            if (chunk) {
-              assembler.push(chunk);
-            }
+            consume(line);
           }
         });
 
         res.on('end', () => {
-          if (isSseDataLine(buffer)) {
-            sawSseData = true;
-          }
-          const chunk = parseSseLine(buffer);
-          if (chunk) {
-            assembler.push(chunk);
+          consume(buffer);
+          if (streamError) {
+            finish(reject, streamErrorFrom(url, streamError));
+            return;
           }
           // A 2xx body with no SSE framing at all is not a stream we can read
           // (a non-streaming JSON completion, or a 200-wrapped error). Assembling

@@ -17,6 +17,7 @@ function makeSession(overrides = {}) {
     model: 'gemma',
     testCommand: undefined,
     approveCommands: false,
+    mouse: false,
     reasoning: false,
     reasoningSupported: false,
     contextWindow: undefined,
@@ -99,6 +100,35 @@ describe('matchCommands', () => {
   });
 });
 
+describe('matchCommands with skills', () => {
+  const skills = ['some-skill', 'security-scan', 'review-diff'];
+
+  it('lists matching skill names after the matching commands', () => {
+    assert.deepEqual(matchCommands('/s', skills), [
+      'stop',
+      'some-skill',
+      'security-scan',
+    ]);
+    const all = matchCommands('/', skills);
+    assert.deepEqual(all.slice(-3), skills);
+    assert.equal(all.length, COMMANDS.length + skills.length);
+  });
+
+  it('matches skill prefixes case-sensitively', () => {
+    assert.deepEqual(matchCommands('/som', skills), ['some-skill']);
+    assert.deepEqual(matchCommands('/SOM', skills), []);
+  });
+
+  it('omits a skill that shares a built-in name or alias', () => {
+    assert.deepEqual(matchCommands('/he', ['help', 'helper']), [
+      'help',
+      'helper',
+    ]);
+    assert.ok(!matchCommands('/', ['exit', 'Help']).includes('exit'));
+    assert.ok(!matchCommands('/', ['exit', 'Help']).includes('Help'));
+  });
+});
+
 describe('completeCommand', () => {
   it('completes a unique match to the full command with a trailing space', () => {
     assert.equal(completeCommand('/comp'), '/compact ');
@@ -110,6 +140,14 @@ describe('completeCommand', () => {
     assert.equal(completeCommand('/co'), '/co');
     // /d matches diff, doctor -> shared prefix "d".
     assert.equal(completeCommand('/d'), '/d');
+  });
+
+  it('completes a unique skill-name match', () => {
+    const skills = ['some-skill', 'security-scan', 'review-diff'];
+    assert.equal(completeCommand('/som', skills), '/some-skill ');
+    // /re also matches the built-ins retry and reasoning; /rev is unique.
+    assert.equal(completeCommand('/re', skills), '/re');
+    assert.equal(completeCommand('/rev', skills), '/review-diff ');
   });
 
   it('leaves non-command or unmatched input unchanged', () => {
@@ -138,6 +176,25 @@ describe('dispatchCommand', () => {
     const state = createTuiState();
     dispatchCommand('/cost', state, makeSession());
     assert.match(plain(state)[0], /›\s+\/cost/);
+  });
+
+  it('/help lists workspace skills after the commands, and omits the section when there are none', () => {
+    const state = createTuiState();
+    state.skills = ['some-skill', 'quit'];
+    dispatchCommand('/help', state, makeSession());
+    const lines = plain(state);
+    const at = lines.indexOf('skills:');
+    assert.ok(at > lines.findIndex((l) => l.includes('/quit')));
+    assert.match(lines[at + 1], /\/some-skill/);
+    assert.doesNotMatch(
+      lines[at + 1],
+      /\/quit/,
+      'a shadowed skill is not listed',
+    );
+
+    const bare = createTuiState();
+    dispatchCommand('/help', bare, makeSession());
+    assert.ok(!plain(bare).includes('skills:'));
   });
 
   it('/help lists every recognized command', () => {
@@ -212,6 +269,12 @@ describe('dispatchCommand', () => {
     assert.equal(state.model, 'gpt-oss-20b');
   });
 
+  it('/model with none chosen says each run resolves the loaded model', () => {
+    const state = createTuiState();
+    dispatchCommand('/model', state, makeSession({ model: undefined }));
+    assert.match(plain(state).join('\n'), /model: auto/);
+  });
+
   it('/model is rejected while a run is active', () => {
     const state = createTuiState();
     setRunning(state, true);
@@ -244,6 +307,17 @@ describe('dispatchCommand', () => {
     dispatchCommand('/approve', state, session);
     assert.equal(session.approveCommands, true);
     assert.match(plain(state).join('\n'), /command approval on/);
+  });
+
+  it('/mouse toggles session.mouse, returns effect=mouse, and explains selection in the notice', () => {
+    const state = createTuiState();
+    const session = makeSession({ mouse: false });
+    assert.equal(dispatchCommand('/mouse', state, session).effect, 'mouse');
+    assert.equal(session.mouse, true);
+    assert.match(plain(state).join('\n'), /mouse capture on.*Option-drag/);
+    dispatchCommand('/mouse', state, session);
+    assert.equal(session.mouse, false);
+    assert.match(plain(state).join('\n'), /mouse capture off: drag to select/);
   });
 
   it('/reasoning toggles when supported and notes when not', () => {

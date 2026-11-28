@@ -10,11 +10,22 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import { runTui } from '../src/tui.mjs';
-import { MOUSE_ON, MOUSE_OFF } from '../src/tui-input.mjs';
+import {
+  ALT_SCROLL_OFF,
+  ALT_SCROLL_ON,
+  MOUSE_OFF,
+  MOUSE_ON,
+} from '../src/tui-input.mjs';
+
+const TEARDOWN = `${MOUSE_OFF}${ALT_SCROLL_OFF}\x1b[?25h\x1b[r\x1b[?1049l`;
 
 /**
  * A fake stdin/stdout pair: write keystrokes to `stdin`, read rendered text via
@@ -80,6 +91,7 @@ describe('tui driver (in-process)', () => {
       stdin: io.stdin,
       stdout: io.stdout,
       wheelScrollLines: 2,
+      mouse: true,
     });
     t.after(() => io.stdin.write('\x03\x03'));
     await waitFor(() => io.frame().includes('/quit'));
@@ -107,7 +119,7 @@ describe('tui driver (in-process)', () => {
     await waitFor(() => io.frame().includes('!draft?'));
     io.stdin.write('\x03\x03extra bytes after quit');
     await done;
-    assert.ok(io.raw().endsWith(`${MOUSE_OFF}\x1b[?25h\x1b[r\x1b[?1049l`));
+    assert.ok(io.raw().endsWith(TEARDOWN));
     assert.equal(io.stdin.listenerCount('data'), 0);
     const final = io.raw();
     await new Promise((resolve) => setImmediate(resolve));
@@ -127,7 +139,7 @@ describe('tui driver (in-process)', () => {
           `
         import { PassThrough } from 'node:stream';
         import { runTui } from './src/tui.mjs';
-        runTui('/help', { stdin: new PassThrough(), stdout: process.stdout });
+        runTui('/help', { stdin: new PassThrough(), stdout: process.stdout, mouse: true });
         ${action};
       `,
         ],
@@ -135,10 +147,61 @@ describe('tui driver (in-process)', () => {
       );
       assert.ok(result.status === 1 || result.status === 143, result.stderr);
       assert.ok(result.stdout.includes(MOUSE_ON));
-      assert.ok(
-        result.stdout.endsWith(`${MOUSE_OFF}\x1b[?25h\x1b[r\x1b[?1049l`),
-      );
+      assert.ok(result.stdout.endsWith(TEARDOWN));
     }
+  });
+
+  it('mouse capture is off and alternate-scroll is on at entry, so terminal selection works by default', async () => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    await waitFor(() => io.raw().includes(ALT_SCROLL_ON));
+    assert.ok(!io.raw().includes(MOUSE_ON), 'no mouse reporting by default');
+    io.stdin.write('\x03\x03');
+    await done;
+    assert.ok(io.raw().endsWith(TEARDOWN));
+  });
+
+  it('Up/Down arrows scroll the output pane without modifying the prompt', async () => {
+    const io = makeIo();
+    Object.assign(io.stdout, { rows: 14, columns: 80 });
+    const done = runTui('/help', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+      arrowScrollLines: 2,
+    });
+    await waitFor(() => io.frame().includes('/quit'));
+    io.stdin.write('draft');
+    io.stdin.write('\x1b[A'); // Up -- what alternate-scroll sends for the wheel
+    await waitFor(() => io.frame().includes('2 lines below'));
+    assert.match(io.frame(), /draft/);
+    io.stdin.write('\x1b[B'); // Down
+    await waitFor(() => !io.frame().includes('lines below'));
+    assert.match(io.frame(), /› draft/);
+    io.stdin.write('\x03\x03');
+    await done;
+  });
+
+  it('/mouse turns mouse capture on and off at runtime', async () => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    io.stdin.write('/mouse\r');
+    await waitFor(() => io.raw().includes(MOUSE_ON));
+    await waitFor(() => io.text().includes('mouse capture on'));
+    const before = io.raw().length;
+    io.stdin.write('/mouse\r');
+    await waitFor(() => io.raw().slice(before).includes(MOUSE_OFF));
+    await waitFor(() => io.text().includes('mouse capture off'));
+    io.stdin.write('/quit\r');
+    await done;
   });
 
   it('lists the commands when you type /help, then quits cleanly', async () => {
@@ -185,5 +248,91 @@ describe('tui driver (in-process)', () => {
     // Second Ctrl-C within the window quits.
     io.stdin.write('\x03');
     await done;
+  });
+
+  it('the TUI refreshes state.skills from the workspace at startup', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-skills-'));
+    try {
+      const dir = join(cwd, '.claude', 'skills', 'some-skill');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'SKILL.md'),
+        '---\nname: some-skill\ndescription: audit\n---\nbody\n',
+      );
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+
+      // A bare slash lists the skill after the built-ins...
+      io.stdin.write('/');
+      await waitFor(() => io.frame().includes('/some-skill'));
+
+      // ...and Tab completes a unique skill prefix in the input box.
+      io.stdin.write('som\t');
+      await waitFor(() => io.frame().includes('› /some-skill'));
+
+      io.stdin.write('\x03');
+      io.stdin.write('\x03');
+      await done;
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('the TUI omits the model from run options until one is chosen', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-model-'));
+    /** @type {any[]} */
+    const bodies = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"data":[{"id":"stub-loaded"}]}');
+        return;
+      }
+      if (req.url !== '/v1/chat/completions') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c;
+      });
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('hello', {
+        provider: 'lmstudio',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.text().includes('all done'), 5000);
+      assert.equal(bodies[0].model, 'stub-loaded', 'resolved, not "model"');
+      await waitFor(() => io.frame().includes('stub-loaded'));
+      io.stdin.write('/quit\r');
+      await done;
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 });

@@ -71,7 +71,7 @@ outputs:
     description: Number of tool-call round trips
   stoppedReason:
     type: string
-    description: '"complete" when the model produced a final response, "tool-limit" when it hit the turn ceiling, "budget-exceeded" when maxRunMs elapsed, "cost-exceeded" when the run spent maxCostUsd, "stuck" when identical tool failures or a successful repeated tool-call cycle stop progress, "cancelled" on abort'
+    description: '"complete" when the model produced a final response, "empty-response" when it kept replying with neither text nor a tool call, "output-loop" when the output-loop guard cut off more than maxLoopedReplies consecutive replies (specs/output-loop-guard.yaml), "tool-limit" when it hit the turn ceiling, "budget-exceeded" when maxRunMs elapsed, "cost-exceeded" when the run spent maxCostUsd, "stuck" when identical tool failures or a successful repeated tool-call cycle stop progress, "cancelled" on abort'
   verification:
     type: object
     description: "{ passed, command, output, exitCode }"
@@ -195,6 +195,26 @@ constraints:
     fenced blocks); see the tool-recovery spec. Every recovered call in a
     message is executed.
   - Hitting the tool-turn ceiling sets stoppedReason "tool-limit" and emits a notice
+  - >
+    A reply with no text and no tool call is not a final answer. The loop
+    appends a user message asking the model to continue and finish with a
+    text answer, and only after maxEmptyReplies consecutive empty replies
+    (default 2, 0 stops at the first; options.maxEmptyReplies or
+    KODR_MAX_EMPTY_REPLIES) stops with stoppedReason "empty-response" and a
+    notice. A non-empty reply resets the count. Accepting an empty reply as
+    "complete" let a 30-minute skill run end with a success status and
+    nothing to show. A whitespace-only reply counts as empty.
+  - >
+    A reply the output-loop guard cut off (finishReason "repetition") is not
+    an answer either: the loop answers it with a move-on message and stops
+    with "output-loop" past maxLoopedReplies. Every chat request carries the
+    guard config built from maxOutputRepeats, outputLoopProbeChars, and
+    outputLoopWindowChars; build and heal turns forward all four options.
+    See specs/output-loop-guard.yaml.
+  - >
+    The notice printed when the loop stops without an answer names the
+    actual reason -- "empty-response" and "output-loop" each have their own
+    wording rather than falling through to the tool-turn message.
   - >
     The system prompt tells the model "never repeat a failing call unchanged",
     but a small model can ignore it and burn the whole budget re-sending an
@@ -333,6 +353,10 @@ tests:
     - write_file accepts an absolute path inside the workspace root
     - recovers text-form tool calls (all framings) through the tool registry
     - shared tool loop completes, exhausts turns, and stops on budget
+    - an empty reply is answered with a continue message instead of completing the run
+    - consecutive empty replies past maxEmptyReplies stop with stoppedReason "empty-response"
+    - a non-empty reply resets the empty-reply count
+    - a model stuck repeating itself stops the run with stoppedReason "output-loop" and a notice naming it, not the tool-turn message
     - the tool loop stops with stoppedReason "stuck" after the same tool call fails maxRepeatToolErrors times in a row
     - the repeated-failing-call breaker escalates the error the model sees before it gives up
     - a successful call resets the repeat streak so a later failure starts fresh

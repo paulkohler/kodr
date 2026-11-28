@@ -5,9 +5,9 @@ import {
   agentCapabilities,
   createJsonRpcConnection,
   extractPromptText,
+  INTERNAL_ERROR,
   initializeResult,
   METHOD_NOT_FOUND,
-  INTERNAL_ERROR,
   PROTOCOL_VERSION,
   stopReasonFor,
   toolKindFor,
@@ -28,6 +28,15 @@ describe('stopReasonFor', () => {
     // Not end_turn: to the editor that is indistinguishable from a run that
     // answered the question.
     assert.equal(stopReasonFor('cost-exceeded'), 'max_turn_requests');
+  });
+
+  it('maps an empty-response run to refusal', () => {
+    // The turn produced no answer; end_turn would read as one.
+    assert.equal(stopReasonFor('empty-response'), 'refusal');
+  });
+
+  it('maps an output-loop run to refusal', () => {
+    assert.equal(stopReasonFor('output-loop'), 'refusal');
   });
 });
 
