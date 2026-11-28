@@ -301,6 +301,10 @@ Worth recording because the next operator will be tempted by the same things.
   `grep '^kodr loop:'` matches only the final summary. Separately, a filter
   containing the bare word `verify` matched the model's own streamed prose.
   Match on the exact notice text, and the escape-free part of it.
+  *Fixed after this run (BACKLOG #17): output that is piped or redirected, or
+  run under `NO_COLOR`, now carries no ANSI escapes, so both greps match what
+  the terminal shows.* The streamed-prose collision still stands: anchor on
+  `note kodr loop:` rather than a bare word.
 - **Reading a diagnosis off the wrong request.** See above.
 
 ## What was not exercised

@@ -80,6 +80,12 @@ kodr "fix the failing test" --test "npm test" --json
 summary; `--events` streams JSON events for integrations. Inspect both
 `git diff` and `git status` after a run so you also notice new files.
 
+Kodr colours its own lines on a terminal. Piped or redirected (to `tee`, a log
+file, `grep`), or with `NO_COLOR` set, the same lines are plain text, so a
+monitor can grep for what the screen shows (`verify: pass`,
+`note kodr loop:`). Set `FORCE_COLOR=1` to keep colour through a pipe, for
+example into `less -R`. The `--tui` screen is always coloured.
+
 Use `--max-output-tokens 4096` (or `KODR_MAX_OUTPUT_TOKENS=4096`) to cap each
 model response. The default, `0`, keeps the provider's own default; explicit
 `0` also overrides the environment. The cap applies to builds, judges,

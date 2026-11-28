@@ -9,6 +9,7 @@ import { DEFAULT_COMMIT_TIMEOUT_MS } from './commit.mjs';
 import { runDoctorChecks } from './doctor.mjs';
 import { parseEnvNames } from './env.mjs';
 import {
+  colorEnabled,
   formatDoctorReport,
   formatModelsList,
   formatSimpleModelsList,
@@ -435,6 +436,9 @@ async function dispatch(args) {
     // --events streams the run as NDJSON on stdout (specs/reporter.yaml); left
     // undefined otherwise so the harness picks the terminal/null reporter.
     reporter: args.events ? createJsonReporter() : undefined,
+    // Plain (escape-free) chrome when stderr is piped or NO_COLOR is set
+    // (specs/plain-output.yaml).
+    color: streamColor(process.stderr),
     envPassthrough: args.env,
     runsDir: args.runsDir,
     noSave: args.noSave,
@@ -760,6 +764,42 @@ export function summarizeResult(result) {
 }
 
 /**
+ * The CLI's colour decision for one output stream (specs/plain-output.yaml):
+ * NO_COLOR, then FORCE_COLOR, then the stream's isTTY. Made here, at the CLI
+ * boundary, and passed down as a plain boolean so nothing deeper reads the
+ * environment.
+ * @param {{ isTTY?: boolean }} stream
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean}
+ */
+export function streamColor(stream, env = process.env) {
+  return colorEnabled({ env, isTTY: stream.isTTY });
+}
+
+/**
+ * format.mjs options for a listing written to stdout (`kodr models`,
+ * `doctor`, `stats`), decided against stdout rather than stderr.
+ * @returns {{ color: boolean }}
+ */
+function stdoutFormat() {
+  return { color: streamColor(process.stdout) };
+}
+
+/**
+ * The goal/loop commands' own chrome reporter: silent under --quiet/--json,
+ * otherwise a terminal reporter with the command's stderr colour decision.
+ * @param {boolean} quiet
+ * @param {boolean} color
+ * @returns {import('./reporter.mjs').Reporter}
+ */
+function cliReporter(quiet, color) {
+  if (quiet) {
+    return createNullReporter();
+  }
+  return createTerminalReporter({ color });
+}
+
+/**
  * The per-run options `kodr goal` and `kodr loop` hand to each run() they
  * drive. Both had a byte-identical copy of this object, which is how the
  * review pass came to be wired into `kodr run` alone: --review-model existed,
@@ -774,9 +814,11 @@ export function summarizeResult(result) {
  * @param {CliArgs} args
  * @param {string} cwd
  * @param {boolean} quiet
+ * @param {boolean} [color] - The command's stderr colour decision
+ *   (streamColor), shared with the reporters it builds itself.
  * @returns {import('./harness.mjs').RunOptions}
  */
-export function buildRunOptions(args, cwd, quiet) {
+export function buildRunOptions(args, cwd, quiet, color = true) {
   const runOptions = {
     cwd,
     provider: args.provider,
@@ -815,6 +857,7 @@ export function buildRunOptions(args, cwd, quiet) {
     reviewSwap: args.reviewSwap,
     debug: args.debug,
     quiet,
+    color,
   };
   // Omitted rather than passed as null, so an explicit 0 is distinguishable
   // from "not set" downstream (see resolveContextWindow).
@@ -1515,6 +1558,11 @@ Options:
   --help, -h                      Show this help
   --version, -v                   Show version
 
+Output:
+  Human-readable output is plain text, with no ANSI colour, when it is piped or
+  redirected or when NO_COLOR is set, so a log file greps as it reads on screen.
+  FORCE_COLOR=1 keeps colour through a pipe. The --tui screen is always coloured.
+
 Examples:
   kodr run "add input validation to server.mjs"
   kodr run -p "add input validation to server.mjs"
@@ -1550,12 +1598,14 @@ async function printModels(args) {
   try {
     if (client.capabilities.contextProbing) {
       const models = await client.richModels();
-      process.stdout.write(`${formatModelsList(models, args.baseUrl)}\n`);
+      process.stdout.write(
+        `${formatModelsList(models, args.baseUrl, stdoutFormat())}\n`,
+      );
       return;
     }
     const models = await client.models();
     process.stdout.write(
-      `${formatSimpleModelsList(models, resolveProviderName(args.provider), args.baseUrl)}\n`,
+      `${formatSimpleModelsList(models, resolveProviderName(args.provider), args.baseUrl, stdoutFormat())}\n`,
     );
   } catch (err) {
     process.stderr.write(`Error: ${err.message}\n`);
@@ -1570,7 +1620,7 @@ async function printDoctor(args) {
     baseUrl: args.baseUrl,
     model: args.model,
   });
-  process.stdout.write(`${formatDoctorReport(report)}\n`);
+  process.stdout.write(`${formatDoctorReport(report, stdoutFormat())}\n`);
   if (!report.ok) {
     process.exitCode = 1;
   }
@@ -1582,7 +1632,7 @@ async function printStats(args) {
   const runsDir = resolveRunsDir(cwd, args.runsDir);
   const records = await loadRunRecords(runsDir);
   const stats = computeStats(records);
-  process.stdout.write(`${formatStats(stats)}\n`);
+  process.stdout.write(`${formatStats(stats, stdoutFormat())}\n`);
 }
 
 /**
@@ -1741,6 +1791,7 @@ export async function runReplay(args) {
     contextWindow: prior.metadata.contextWindow,
     quiet: args.quiet || args.json,
     reporter: args.events ? createJsonReporter() : undefined,
+    color: streamColor(process.stderr),
     runsDir: args.runsDir,
     noSave: args.noSave,
     debug: args.debug,
@@ -1818,7 +1869,8 @@ export async function runGoalCommand(args) {
 
   const cwd = resolve(args.cwd || '.');
   const quiet = args.quiet || args.json;
-  const runOptions = buildRunOptions(args, cwd, quiet);
+  const color = streamColor(process.stderr);
+  const runOptions = buildRunOptions(args, cwd, quiet, color);
 
   // A dedicated read-only client for the judge; the build's own client lives
   // inside run(). Same provider/model as the build in P0 -- cross-model judging
@@ -1858,8 +1910,8 @@ export async function runGoalCommand(args) {
     return;
   }
 
-  const judgeReporter = quiet ? createNullReporter() : createTerminalReporter();
-  const loopReporter = quiet ? createNullReporter() : createTerminalReporter();
+  const judgeReporter = cliReporter(quiet, color);
+  const loopReporter = cliReporter(quiet, color);
 
   const controller = new AbortController();
   runOptions.signal = controller.signal;
@@ -1965,7 +2017,8 @@ export async function runLoopCommand(args) {
   const cwd = resolve(args.cwd || '.');
   const tasksFile = resolve(cwd, loopTasksFile(args.tasksFile));
   const quiet = args.quiet || args.json;
-  const reporter = quiet ? createNullReporter() : createTerminalReporter();
+  const color = streamColor(process.stderr);
+  const reporter = cliReporter(quiet, color);
 
   const precheck = await validateLoopStart({
     isRepo: () => isGitRepo(cwd),
@@ -1991,7 +2044,7 @@ export async function runLoopCommand(args) {
     );
   }
 
-  const runOptions = buildRunOptions(args, cwd, quiet);
+  const runOptions = buildRunOptions(args, cwd, quiet, color);
   // Every build this loop drives is told the checklist is the harness's, by
   // the harness -- not by a line someone remembered to add to the workspace's
   // own AGENTS.md (BACKLOG #12). Relative, because that is how the model

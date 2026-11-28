@@ -182,8 +182,11 @@ this invocation, so a resumed run says `task 7/15` rather than starting over
 at 1. The attempt line is the one that matters: without it, a long silence
 could equally be the next phase or a third go at the current one.
 
-To tail a detached run, grep without a `^` anchor — the `note` prefix is
-ANSI-coloured, so `^kodr loop:` matches only the final summary line:
+Redirected to a file or a pipe, these lines are plain text with no ANSI
+colour (as is everything else Kodr prints there; `NO_COLOR` does the same on
+a terminal, `FORCE_COLOR=1` keeps colour through a pipe). Each notice starts
+with `note `, so `^kodr loop:` matches only the final summary line — grep
+without the anchor:
 
 ```bash
 grep -E 'kodr loop:|HTTP [45][0-9]{2}' ../kodr-loop.out

@@ -1,0 +1,116 @@
+name: plain-output
+status: implemented
+description: >
+  Kodr's human-readable terminal output -- the reporter's tool, notice,
+  heartbeat, verify, heal and summary lines, and the `kodr models`, `doctor`
+  and `stats` listings -- carries no ANSI escape sequences when the operator
+  asks for none (NO_COLOR, https://no-color.org) or when the stream it is
+  written to is not a terminal (a file, a pipe into `tee` or `grep`). Colour
+  stays exactly as it was on an interactive terminal.
+
+  The incident is the third CRM dogfooding run
+  (docs/openshell-crm-postmortem.md, "A monitor that could not see the events
+  it was for"): `kodr loop` ran unattended inside an OpenShell sandbox with
+  its output redirected to a file, and the operator's monitor grepped that
+  file. Every notice still carried its colour codes, so `grep 'verify: pass'`
+  found nothing (the summary line is `verify:` RESET then GREEN `pass`) and the
+  monitor could not see the events it existed to watch. Nothing in src/
+  honoured NO_COLOR.
+
+  The decision is a single boolean, computed once at the CLI boundary from the
+  environment and the target stream's isTTY, and threaded down as a plain
+  `color` option. The format.mjs builders stay pure: they never read
+  process.env or a stream themselves, so each one is testable with either
+  value.
+
+inputs:
+  env:
+    type: object
+    required: true
+    description: >
+      colorEnabled({ env, isTTY }) -- the environment to read NO_COLOR and
+      FORCE_COLOR from. The CLI passes process.env; tests pass a literal.
+  isTTY:
+    type: boolean
+    required: false
+    description: >
+      Whether the stream the output goes to is a terminal (stream.isTTY,
+      which Node leaves undefined on a pipe or file -- treated as false).
+  color:
+    type: boolean
+    required: false
+    description: >
+      The resulting decision, accepted as `{ color }` by every exported
+      format.mjs builder (trailing options argument), by
+      createTerminalReporter({ stdout, stderr, color }), by run()'s options
+      and by runReview's params. Defaults to true everywhere it is optional,
+      so a caller that does not pass it (the TUI, tests, eval harnesses) gets
+      exactly the historical bytes.
+
+outputs:
+  color:
+    type: boolean
+    description: >
+      colorEnabled's verdict -- true means emit the historical ANSI styling,
+      false means emit the same text with every escape omitted.
+
+constraints:
+  - >
+    Precedence, highest first: NO_COLOR set to a non-empty value disables
+    colour; otherwise FORCE_COLOR set to a non-empty value other than "0"
+    enables it; otherwise colour follows the stream's isTTY. An empty
+    NO_COLOR is treated as unset, per the no-color.org wording ("when present
+    and not an empty string").
+  - >
+    FORCE_COLOR only ever turns colour on -- it is the escape hatch for
+    someone who relied on the old behaviour of colour through a pipe (e.g.
+    `| less -R`). FORCE_COLOR=0 is not read as "force off": that would make
+    the variable tri-state, and NO_COLOR already says "off". NO_COLOR wins
+    over FORCE_COLOR because a monitor that greps the output is the case
+    this exists for, and failing towards plain text is the safe direction.
+  - >
+    Plain output is the same text with the escape sequences removed, not a
+    different wording: `note kodr loop: ...`, `verify: pass`, `tool
+    read_file src/app.mjs`. A grep written against what an operator sees on
+    a terminal matches the piped file.
+  - >
+    The decision is made at the CLI boundary and nowhere deeper. The run,
+    replay, goal and loop commands decide against stderr (where the
+    reporter's chrome goes) and pass `color` into the terminal reporters they
+    build and into run()'s options; run() hands it to its default terminal
+    reporter and to the review pass's own stderr reporter. `kodr models`,
+    `doctor` and `stats` decide against stdout, where their listings go.
+  - >
+    Only the styling Kodr adds is affected. Streamed model text and a verify
+    command's captured output are passed through as they arrived -- Kodr does
+    not rewrite content it did not produce (a test runner whose stdout is a
+    pipe, as it is under Kodr, normally drops its own colour anyway).
+  - >
+    The JSON paths are untouched: --json's summary line, the --events NDJSON
+    stream and the ACP protocol never went through format.mjs and stay
+    byte-identical. ACP's options do not carry `color`, so nothing about an
+    ACP session changes.
+  - >
+    The full-screen TUI keeps its colour unconditionally. It already refuses
+    to start without an interactive terminal (specs/tui.yaml), so the
+    non-TTY case cannot reach it, and its ANSI is cursor and layout control
+    as much as styling. tui-reporter.mjs and tui.mjs call the format.mjs
+    builders without `color` and get the historical coloured strings.
+
+tests:
+  unit:
+    - colorEnabled is false when NO_COLOR is set to a non-empty value, even on a TTY
+    - colorEnabled treats an empty NO_COLOR as unset (TTY keeps colour)
+    - colorEnabled is false when the stream is not a TTY (isTTY false or undefined)
+    - colorEnabled is true on a TTY with NO_COLOR and FORCE_COLOR unset
+    - colorEnabled is true with FORCE_COLOR set on a non-TTY, ignores FORCE_COLOR=0 and empty, and NO_COLOR beats FORCE_COLOR
+    - every exported format.mjs builder emits no escape sequence with color false, and the same text as its coloured form minus the escapes
+    - format.mjs builders called without options keep the historical coloured output
+    - createTerminalReporter with color false writes notice/toolCall/toolResult/heartbeat/compaction/verification/healTurn/summary lines with no escape sequence, so the summary's verify line greps exactly as it reads on screen
+    - createTerminalReporter with color true (or omitted) keeps the coloured bytes
+    - createTerminalReporter with color false still passes streamed tokens through untouched
+    - createJsonReporter output carries no escape sequence and is unaffected by colour
+    - buildRunOptions carries the CLI's colour decision into run()'s options
+    - run() with color false and no injected reporter writes its terminal chrome without escapes
+    - runReview's default stderr reporter honours color false
+    - subprocess -- `kodr stats` piped (not a TTY) prints its notice with no escape sequence; NO_COLOR also suppresses it; FORCE_COLOR restores it

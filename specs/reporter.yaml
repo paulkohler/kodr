@@ -54,7 +54,9 @@ constraints:
   - >
     The terminal reporter reproduces the harness's historical output exactly --
     streamed model text (token) to stdout, every other producing method to
-    stderr as the matching format.mjs string plus one trailing newline;
+    stderr as the matching format.mjs string plus one trailing newline (built
+    with the reporter's `color` option: coloured by default, escape-free when
+    the CLI decided against colour -- specs/plain-output.yaml);
     turnEnd writes a single newline to stdout only when completed is true, and
     nothing otherwise; compaction writes the same string the old inline notice
     produced.

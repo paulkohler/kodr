@@ -16,7 +16,8 @@
  * Three reporters ship here:
  *   - createNullReporter()     — all methods no-op (quiet/json).
  *   - createTerminalReporter() — today's exact stdout/stderr split, using the
- *                                pure string builders in format.mjs.
+ *                                pure string builders in format.mjs, with or
+ *                                without colour (specs/plain-output.yaml).
  *   - createJsonReporter()     — one NDJSON line per event (--events).
  *
  * The interactive TUI (phase 2) is a fourth reporter that pushes events into
@@ -104,12 +105,18 @@ export function createNullReporter() {
  * the matching format.mjs string plus a trailing newline. `phase` and
  * `toolActivity` produce no bytes (they had no terminal representation before).
  * The streams are injectable so tests can assert the produced bytes.
- * @param {{ stdout?: { write: (text: string) => void }, stderr?: { write: (text: string) => void } }} [streams]
+ *
+ * `color` (default true) is the CLI's colour decision for stderr
+ * (specs/plain-output.yaml): false renders the same chrome lines with no ANSI
+ * escapes, for a piped/redirected run or NO_COLOR. Streamed tokens are model
+ * text and pass through untouched either way.
+ * @param {{ stdout?: { write: (text: string) => void }, stderr?: { write: (text: string) => void }, color?: boolean }} [options]
  * @returns {Reporter}
  */
-export function createTerminalReporter(streams = {}) {
-  const stdout = streams.stdout || process.stdout;
-  const stderr = streams.stderr || process.stderr;
+export function createTerminalReporter(options = {}) {
+  const stdout = options.stdout || process.stdout;
+  const stderr = options.stderr || process.stderr;
+  const fmt = { color: options.color !== false };
   const line = (text) => stderr.write(`${text}\n`);
   return {
     token: (text) => stdout.write(text),
@@ -119,18 +126,21 @@ export function createTerminalReporter(streams = {}) {
       }
     },
     toolActivity: () => {},
-    toolCall: ({ name, args }) => line(formatToolCall(name, args)),
-    toolResult: ({ name, result }) => line(formatToolResult(name, result)),
-    notice: (text) => line(formatNotice(text)),
+    toolCall: ({ name, args }) => line(formatToolCall(name, args, fmt)),
+    toolResult: ({ name, result }) => line(formatToolResult(name, result, fmt)),
+    notice: (text) => line(formatNotice(text, fmt)),
     heartbeat: ({ label, elapsedMs }) =>
-      line(formatHeartbeat(label, elapsedMs)),
+      line(formatHeartbeat(label, elapsedMs, fmt)),
     compaction: ({ promptTokens, limit }) =>
       line(
-        formatNotice(`compacting context (${promptTokens} >= ${limit} tokens)`),
+        formatNotice(
+          `compacting context (${promptTokens} >= ${limit} tokens)`,
+          fmt,
+        ),
       ),
-    verification: (result) => line(formatVerification(result)),
-    healTurn: ({ turn, max }) => line(formatHealTurn(turn, max)),
-    summary: (result) => line(formatSummary(result)),
+    verification: (result) => line(formatVerification(result, fmt)),
+    healTurn: ({ turn, max }) => line(formatHealTurn(turn, max, fmt)),
+    summary: (result) => line(formatSummary(result, fmt)),
     phase: () => {},
   };
 }

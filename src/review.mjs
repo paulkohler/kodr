@@ -340,6 +340,22 @@ function nudgeFor(attempt, minToolCalls) {
  */
 
 /**
+ * The review pass's default reporter: a terminal reporter with both of its
+ * channels pointed at stderr (see runReview's comment on why), coloured unless
+ * the caller's colour decision says otherwise (specs/plain-output.yaml).
+ * @param {{ color?: boolean, stream?: { write: (text: string) => void } }} [options]
+ * @returns {import('./reporter.mjs').Reporter}
+ */
+export function reviewStderrReporter(options = {}) {
+  const stream = options.stream || process.stderr;
+  return createTerminalReporter({
+    stdout: stream,
+    stderr: stream,
+    color: options.color !== false,
+  });
+}
+
+/**
  * Run a review pass. If the first attempt's tool-call count is under
  * minToolCalls, exactly one retry runs with an explicit nudge; if the
  * retry is still under the floor, grounded is false but the findings are
@@ -366,6 +382,7 @@ function nudgeFor(attempt, minToolCalls) {
  *   forwarded to every attempt's tool loop. Without it a review pass is
  *   unstoppable: a reasoning model has spent 20 minutes on a single pass.
  * @param {import('./reporter.mjs').Reporter} [params.reporter] - Output channel; defaults to a terminal reporter (see comment below)
+ * @param {boolean} [params.color] - Whether that default terminal reporter uses ANSI colour (default true; specs/plain-output.yaml)
  * @returns {Promise<ReviewResult>}
  */
 export async function runReview(params) {
@@ -390,10 +407,7 @@ export async function runReview(params) {
     // model text to stdout, which under --json is the data channel: the review
     // stream landed in front of the JSON document and made it unparseable.
     // Caught live, dogfooding --review-model with --json.
-    reporter = createTerminalReporter({
-      stdout: process.stderr,
-      stderr: process.stderr,
-    }),
+    reporter = reviewStderrReporter({ color: params.color !== false }),
   } = params;
 
   if (filesChanged.length === 0) {

@@ -177,6 +177,11 @@ export {
  * @param {import('./reporter.mjs').Reporter} [options.reporter] - Output channel
  *   (see specs/reporter.yaml). Defaults to a terminal reporter, or a null
  *   (silent) reporter when quiet. The CLI passes a JSON reporter for --events.
+ * @param {boolean} [options.color] - Whether the default terminal reporter
+ *   (and the review pass's stderr reporter) style its lines with ANSI colour
+ *   (default true). The CLI decides it once from NO_COLOR/FORCE_COLOR and
+ *   stderr's isTTY (specs/plain-output.yaml); ignored when options.reporter is
+ *   supplied.
  * @param {Array} [options.priorMessages] - Continuation from previous run
  * @param {string[]} [options.priorFilesChanged] - The continued run's own
  *   filesChanged, from its saved transcript -- seeds this session's tool
@@ -281,7 +286,9 @@ export async function run(prompt, options) {
   // reporter) via options.reporter.
   const reporter =
     options.reporter ??
-    (quiet ? createNullReporter() : createTerminalReporter());
+    (quiet
+      ? createNullReporter()
+      : createTerminalReporter({ color: options.color !== false }));
 
   // A previous run's leftover heartbeat is the only evidence of a true
   // SIGKILL or host crash, since nothing runs in-process at the moment
@@ -807,6 +814,7 @@ export async function run(prompt, options) {
           maxCostUsd: costCeilingUsd,
           spentUsd: result.usage?.cost || 0,
           reporter,
+          color: options.color !== false,
         });
         if (result.review.usage) {
           result.usage.prompt += result.review.usage.prompt;
@@ -1444,6 +1452,7 @@ export async function runReviewPass(params) {
       // pass.
       maxCostUsd: costCeilingUsd,
       spentUsd,
+      color: params.color !== false,
     });
 
     if (!reviewResult.skipped) {

@@ -2,52 +2,111 @@
  * Terminal output formatting.
  * Renders tool calls, model responses, diagnostics, and results
  * in a compact, readable format for the terminal.
+ *
+ * Every exported builder takes a trailing `{ color }` option
+ * (specs/plain-output.yaml). color true (the default) is the historical ANSI
+ * styling; color false is the same text with every escape omitted, for output
+ * that is piped, redirected, or under NO_COLOR. The builders never read the
+ * environment or a stream themselves -- the CLI decides once, with
+ * colorEnabled(), and passes the answer down.
  */
 
 import { hasContextHeadroom } from './model.mjs';
 
 /** @typedef {import('./stats.mjs').Stats} Stats */
+/** @typedef {{ color?: boolean }} FormatOptions */
+/** @typedef {{ reset: string, dim: string, bold: string, green: string, red: string, yellow: string, cyan: string }} Palette */
 
-const RESET = '\x1b[0m';
-const DIM = '\x1b[2m';
-const BOLD = '\x1b[1m';
-const GREEN = '\x1b[32m';
-const RED = '\x1b[31m';
-const YELLOW = '\x1b[33m';
-const CYAN = '\x1b[36m';
+/** @type {Palette} */
+const ANSI = {
+  reset: '\x1b[0m',
+  dim: '\x1b[2m',
+  bold: '\x1b[1m',
+  green: '\x1b[32m',
+  red: '\x1b[31m',
+  yellow: '\x1b[33m',
+  cyan: '\x1b[36m',
+};
+
+/** @type {Palette} */
+const PLAIN = {
+  reset: '',
+  dim: '',
+  bold: '',
+  green: '',
+  red: '',
+  yellow: '',
+  cyan: '',
+};
+
+/**
+ * The palette for a builder call: ANSI unless color is explicitly false.
+ * @param {FormatOptions} [options]
+ * @returns {Palette}
+ */
+function palette(options = {}) {
+  if (options.color === false) {
+    return PLAIN;
+  }
+  return ANSI;
+}
+
+/**
+ * Whether Kodr's human-readable output to a stream should carry ANSI colour
+ * (specs/plain-output.yaml). Pure: the caller supplies the environment and
+ * the stream's isTTY. NO_COLOR (non-empty) wins; then FORCE_COLOR (non-empty,
+ * not "0") forces colour on; otherwise colour follows isTTY.
+ * @param {{ env?: Record<string, string|undefined>, isTTY?: boolean }} params
+ * @returns {boolean}
+ */
+export function colorEnabled({ env = {}, isTTY = false }) {
+  if (env.NO_COLOR) {
+    return false;
+  }
+  if (env.FORCE_COLOR && env.FORCE_COLOR !== '0') {
+    return true;
+  }
+  return Boolean(isTTY);
+}
 
 /**
  * Format a tool call for terminal display (one compact line).
  * @param {string} name - Tool name
  * @param {object} args - Tool arguments
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatToolCall(name, args) {
-  const summary = summariseArgs(name, args);
-  return `${DIM}tool${RESET} ${CYAN}${name}${RESET} ${summary}`;
+export function formatToolCall(name, args, options) {
+  const s = palette(options);
+  const summary = summariseArgs(name, args, s);
+  return `${s.dim}tool${s.reset} ${s.cyan}${name}${s.reset} ${summary}`;
 }
 
 /**
  * Format a tool result for terminal display.
  * @param {string} name - Tool name
  * @param {{ error?: string, content?: string, files?: Array, matches?: Array, exitCode?: number, image?: { path: string } }} result - Tool result
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatToolResult(name, result) {
+export function formatToolResult(name, result, options) {
+  const s = palette(options);
   if (result.error) {
-    return `${DIM}  -> ${RED}error:${RESET} ${result.error}`;
+    return `${s.dim}  -> ${s.red}error:${s.reset} ${result.error}`;
   }
-  const preview = summariseResult(name, result);
-  return `${DIM}  -> ${GREEN}ok${RESET} ${preview}`;
+  const preview = summariseResult(name, result, s);
+  return `${s.dim}  -> ${s.green}ok${s.reset} ${preview}`;
 }
 
 /**
  * Format a one-line notice (warnings, non-fatal diagnostics).
  * @param {string} text
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatNotice(text) {
-  return `${YELLOW}note${RESET} ${text}`;
+export function formatNotice(text, options) {
+  const s = palette(options);
+  return `${s.yellow}note${s.reset} ${text}`;
 }
 
 /**
@@ -56,22 +115,26 @@ export function formatNotice(text) {
  * needing to inspect processes from outside.
  * @param {string} name - Hook name
  * @param {number} elapsedMs
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatHeartbeat(name, elapsedMs) {
+export function formatHeartbeat(name, elapsedMs, options) {
+  const s = palette(options);
   const seconds = Math.round(elapsedMs / 1000);
-  return `${DIM}… ${name} still running (${seconds}s)${RESET}`;
+  return `${s.dim}… ${name} still running (${seconds}s)${s.reset}`;
 }
 
 /**
  * Format verification result.
  * @param {{ passed: boolean, output: string, command: string }} result
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatVerification(result) {
-  const icon = result.passed ? `${GREEN}pass${RESET}` : `${RED}fail${RESET}`;
+export function formatVerification(result, options) {
+  const s = palette(options);
+  const icon = passFail(result.passed, s);
   const lines = [
-    `\n${BOLD}verify${RESET} ${icon} ${DIM}${result.command}${RESET}`,
+    `\n${s.bold}verify${s.reset} ${icon} ${s.dim}${result.command}${s.reset}`,
   ];
   if (!result.passed && result.output) {
     const trimmed = result.output.slice(0, 2000);
@@ -81,50 +144,66 @@ export function formatVerification(result) {
 }
 
 /**
+ * The coloured pass/fail word shared by the verify line and the summary.
+ * @param {boolean} passed
+ * @param {Palette} s
+ * @returns {string}
+ */
+function passFail(passed, s) {
+  if (passed) {
+    return `${s.green}pass${s.reset}`;
+  }
+  return `${s.red}fail${s.reset}`;
+}
+
+/**
  * Format heal turn header.
  * @param {number} turn - Current turn number
  * @param {number} max - Maximum turns
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatHealTurn(turn, max) {
-  return `\n${YELLOW}heal${RESET} turn ${turn}/${max}`;
+export function formatHealTurn(turn, max, options) {
+  const s = palette(options);
+  return `\n${s.yellow}heal${s.reset} turn ${turn}/${max}`;
 }
 
 /**
  * Format a run summary.
  * @param {{ filesChanged?: string[], verification?: { passed: boolean }, healed?: boolean, retries?: number, commits?: { raw?: object, fix?: object }, usage?: { prompt: number, completion: number, cost: number } }} result
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatSummary(result) {
-  const lines = [`\n${BOLD}---${RESET}`];
+export function formatSummary(result, options) {
+  const s = palette(options);
+  const lines = [`\n${s.bold}---${s.reset}`];
 
   if (result.filesChanged && result.filesChanged.length > 0) {
-    lines.push(`${DIM}files:${RESET} ${result.filesChanged.join(', ')}`);
+    lines.push(`${s.dim}files:${s.reset} ${result.filesChanged.join(', ')}`);
   }
 
   if (result.verification) {
-    const v = result.verification;
-    const icon = v.passed ? `${GREEN}pass${RESET}` : `${RED}fail${RESET}`;
-    lines.push(`${DIM}verify:${RESET} ${icon}`);
+    const icon = passFail(result.verification.passed, s);
+    lines.push(`${s.dim}verify:${s.reset} ${icon}`);
   }
 
   if (result.healed !== undefined) {
-    lines.push(`${DIM}healed:${RESET} ${result.healed}`);
+    lines.push(`${s.dim}healed:${s.reset} ${result.healed}`);
   }
 
   if (result.retries) {
-    lines.push(`${DIM}retries:${RESET} ${result.retries}`);
+    lines.push(`${s.dim}retries:${s.reset} ${result.retries}`);
   }
 
   if (result.commits) {
-    lines.push(...formatCommitLines(result.commits));
+    lines.push(...formatCommitLines(result.commits, s));
   }
 
   const tokens = result.usage;
   if (tokens) {
     const costSuffix = tokens.cost ? ` (${formatCost(tokens.cost)})` : '';
     lines.push(
-      `${DIM}tokens:${RESET} ${tokens.prompt} in / ${tokens.completion} out${costSuffix}`,
+      `${s.dim}tokens:${s.reset} ${tokens.prompt} in / ${tokens.completion} out${costSuffix}`,
     );
   }
 
@@ -149,9 +228,10 @@ export function formatCost(cost) {
  * absorbed into the result object with no visible signal. A clean skip
  * (no files changed, nothing to commit) stays quiet.
  * @param {{ raw?: { committed?: boolean, sha?: string, error?: string }, fix?: { committed?: boolean, sha?: string, error?: string } }} commits
+ * @param {Palette} s
  * @returns {string[]}
  */
-function formatCommitLines(commits) {
+function formatCommitLines(commits, s) {
   const lines = [];
   for (const [label, commit] of Object.entries(commits)) {
     if (!commit) {
@@ -159,11 +239,11 @@ function formatCommitLines(commits) {
     }
     if (commit.committed) {
       lines.push(
-        `${DIM}commit (${label}):${RESET} ${GREEN}${commit.sha.slice(0, 8)}${RESET}`,
+        `${s.dim}commit (${label}):${s.reset} ${s.green}${commit.sha.slice(0, 8)}${s.reset}`,
       );
     } else if (commit.error) {
       lines.push(
-        `${DIM}commit (${label}):${RESET} ${RED}failed${RESET} ${commit.error}`,
+        `${s.dim}commit (${label}):${s.reset} ${s.red}failed${s.reset} ${commit.error}`,
       );
     }
   }
@@ -176,21 +256,26 @@ function formatCommitLines(commits) {
  * context headroom.
  * @param {Array} models - The `data` array from /api/v0/models
  * @param {string} [baseUrl]
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatModelsList(models, baseUrl) {
+export function formatModelsList(models, baseUrl, options) {
+  const s = palette(options);
   const url = baseUrl || 'http://localhost:1234/v1';
   if (!models || models.length === 0) {
-    return `${formatNotice(`No models reported by ${url} — is LM Studio running with its /api/v0/models endpoint available?`)}`;
+    return `${formatNotice(`No models reported by ${url} — is LM Studio running with its /api/v0/models endpoint available?`, options)}`;
   }
 
-  const lines = [`${BOLD}LM Studio models${RESET} ${DIM}${url}${RESET}`, ''];
+  const lines = [
+    `${s.bold}LM Studio models${s.reset} ${s.dim}${url}${s.reset}`,
+    '',
+  ];
   let anyHeadroom = false;
 
   for (const model of models) {
     const loaded = model.state === 'loaded';
-    const dot = loaded ? `${GREEN}●${RESET}` : `${DIM}○${RESET}`;
-    lines.push(`  ${dot} ${model.id}  ${modelContextSummary(model)}`);
+    const dot = loaded ? `${s.green}●${s.reset}` : `${s.dim}○${s.reset}`;
+    lines.push(`  ${dot} ${model.id}  ${modelContextSummary(model, s)}`);
     if (
       loaded &&
       hasContextHeadroom(model.loaded_context_length, model.max_context_length)
@@ -202,7 +287,7 @@ export function formatModelsList(models, baseUrl) {
   if (anyHeadroom) {
     lines.push('');
     lines.push(
-      `${YELLOW}⚠${RESET} ${DIM}A loaded model below its max can be reloaded with a larger context length in LM Studio. A bigger window means longer sessions and fewer compactions, at the cost of more memory.${RESET}`,
+      `${s.yellow}⚠${s.reset} ${s.dim}A loaded model below its max can be reloaded with a larger context length in LM Studio. A bigger window means longer sessions and fewer compactions, at the cost of more memory.${s.reset}`,
     );
   }
   return lines.join('\n');
@@ -215,25 +300,32 @@ export function formatModelsList(models, baseUrl) {
  * @param {Array<{ id: string }>} models
  * @param {string} providerName
  * @param {string} [baseUrl]
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatSimpleModelsList(models, providerName, baseUrl) {
+export function formatSimpleModelsList(models, providerName, baseUrl, options) {
+  const s = palette(options);
   const url = baseUrl || '';
   if (!models || models.length === 0) {
-    return `${formatNotice(`No models reported by ${providerName}${url ? ` at ${url}` : ''}.`)}`;
+    return `${formatNotice(`No models reported by ${providerName}${url ? ` at ${url}` : ''}.`, options)}`;
   }
 
   const lines = [
-    `${BOLD}${providerName} models${RESET}${url ? ` ${DIM}${url}${RESET}` : ''}`,
+    `${s.bold}${providerName} models${s.reset}${url ? ` ${s.dim}${url}${s.reset}` : ''}`,
     '',
   ];
   for (const model of models) {
-    lines.push(`  ${DIM}○${RESET} ${model.id}`);
+    lines.push(`  ${s.dim}○${s.reset} ${model.id}`);
   }
   return lines.join('\n');
 }
 
-function modelContextSummary(model) {
+/**
+ * @param {{ state?: string, loaded_context_length?: number, max_context_length?: number }} model
+ * @param {Palette} s
+ * @returns {string}
+ */
+function modelContextSummary(model, s) {
   const max = Number.isInteger(model.max_context_length)
     ? model.max_context_length
     : null;
@@ -243,93 +335,102 @@ function modelContextSummary(model) {
     Number.isInteger(model.loaded_context_length)
   ) {
     const loaded = model.loaded_context_length;
-    let summary = `${DIM}loaded ${RESET}${loaded}${DIM} / ${max ?? '?'} max${RESET}`;
+    let summary = `${s.dim}loaded ${s.reset}${loaded}${s.dim} / ${max ?? '?'} max${s.reset}`;
     if (hasContextHeadroom(loaded, max)) {
-      summary += ` ${YELLOW}⚠ ${Math.floor(max / loaded)}× headroom${RESET}`;
+      summary += ` ${s.yellow}⚠ ${Math.floor(max / loaded)}× headroom${s.reset}`;
     }
     return summary;
   }
-  return `${DIM}${max ?? '?'} max${RESET}`;
+  return `${s.dim}${max ?? '?'} max${s.reset}`;
 }
 
 /**
  * Format a `kodr doctor` report.
  * @param {{ checks: Array<{ name: string, status: string, detail: string }>, ok: boolean }} report
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatDoctorReport(report) {
-  const lines = [`${BOLD}kodr doctor${RESET}`, ''];
+export function formatDoctorReport(report, options) {
+  const s = palette(options);
+  const lines = [`${s.bold}kodr doctor${s.reset}`, ''];
   for (const check of report.checks) {
     lines.push(
-      `  ${statusIcon(check.status)} ${check.name}${DIM} -- ${check.detail}${RESET}`,
+      `  ${statusIcon(check.status, s)} ${check.name}${s.dim} -- ${check.detail}${s.reset}`,
     );
   }
   lines.push('');
   lines.push(
     report.ok
-      ? `${GREEN}ok${RESET}`
-      : `${RED}failed -- see the checks above${RESET}`,
+      ? `${s.green}ok${s.reset}`
+      : `${s.red}failed -- see the checks above${s.reset}`,
   );
   return lines.join('\n');
 }
 
-function statusIcon(status) {
+/**
+ * @param {string} status
+ * @param {Palette} s
+ * @returns {string}
+ */
+function statusIcon(status, s) {
   if (status === 'ok') {
-    return `${GREEN}✓${RESET}`;
+    return `${s.green}✓${s.reset}`;
   }
   if (status === 'warn') {
-    return `${YELLOW}⚠${RESET}`;
+    return `${s.yellow}⚠${s.reset}`;
   }
-  return `${RED}✗${RESET}`;
+  return `${s.red}✗${s.reset}`;
 }
 
 /**
  * Format a `kodr stats` report.
  * @param {Stats} stats
+ * @param {FormatOptions} [options]
  * @returns {string}
  */
-export function formatStats(stats) {
+export function formatStats(stats, options) {
   if (stats.total === 0) {
-    return formatNotice('No run records found.');
+    return formatNotice('No run records found.', options);
   }
+  const s = palette(options);
 
   const lines = [
-    `${BOLD}kodr stats${RESET} ${DIM}${stats.total} runs${RESET}`,
+    `${s.bold}kodr stats${s.reset} ${s.dim}${stats.total} runs${s.reset}`,
     '',
   ];
 
   const reasons = Object.entries(stats.stoppedReasonCounts)
     .map(([reason, count]) => `${reason}: ${count}`)
     .join(', ');
-  lines.push(`  ${DIM}stopped reasons:${RESET} ${reasons}`);
-  lines.push(`  ${DIM}no-op completions:${RESET} ${pct(stats.noOpRate)}`);
+  lines.push(`  ${s.dim}stopped reasons:${s.reset} ${reasons}`);
+  lines.push(`  ${s.dim}no-op completions:${s.reset} ${pct(stats.noOpRate)}`);
   lines.push(
-    `  ${DIM}heal attempted:${RESET} ${pct(stats.healAttemptedRate)}${DIM}  succeeded:${RESET} ${pctOrNA(stats.healSuccessRate)}`,
+    `  ${s.dim}heal attempted:${s.reset} ${pct(stats.healAttemptedRate)}${s.dim}  succeeded:${s.reset} ${pctOrNA(stats.healSuccessRate)}`,
   );
   lines.push(
-    `  ${DIM}compaction rate:${RESET} ${pct(stats.compactionRate)}${DIM}  avg per run:${RESET} ${stats.avgCompactions.toFixed(2)}`,
+    `  ${s.dim}compaction rate:${s.reset} ${pct(stats.compactionRate)}${s.dim}  avg per run:${s.reset} ${stats.avgCompactions.toFixed(2)}`,
   );
   lines.push(
-    `  ${DIM}retry rate:${RESET} ${pct(stats.retryRate)}${DIM}  avg per run:${RESET} ${stats.avgRetries.toFixed(2)}`,
+    `  ${s.dim}retry rate:${s.reset} ${pct(stats.retryRate)}${s.dim}  avg per run:${s.reset} ${stats.avgRetries.toFixed(2)}`,
   );
   lines.push(
-    `  ${DIM}verify attempted:${RESET} ${pct(stats.verifyAttemptedRate)}${DIM}  passed:${RESET} ${pctOrNA(stats.verifyPassRate)}`,
+    `  ${s.dim}verify attempted:${s.reset} ${pct(stats.verifyAttemptedRate)}${s.dim}  passed:${s.reset} ${pctOrNA(stats.verifyPassRate)}`,
   );
   lines.push(
-    `  ${DIM}review attempted:${RESET} ${pct(stats.reviewAttemptedRate)}${DIM}  passed:${RESET} ${pctOrNA(stats.reviewPassRate)}${DIM}  grounded:${RESET} ${pctOrNA(stats.reviewGroundedRate)}${DIM}  no verdict:${RESET} ${pctOrNA(stats.reviewVerdictMissingRate)}`,
+    `  ${s.dim}review attempted:${s.reset} ${pct(stats.reviewAttemptedRate)}${s.dim}  passed:${s.reset} ${pctOrNA(stats.reviewPassRate)}${s.dim}  grounded:${s.reset} ${pctOrNA(stats.reviewGroundedRate)}${s.dim}  no verdict:${s.reset} ${pctOrNA(stats.reviewVerdictMissingRate)}`,
   );
-  lines.push(...reviewerLines(stats.reviewModels));
+  lines.push(...reviewerLines(stats.reviewModels, s));
   lines.push(
-    `  ${DIM}avg tool turns:${RESET} ${stats.avgToolTurns.toFixed(1)}`,
+    `  ${s.dim}avg tool turns:${s.reset} ${stats.avgToolTurns.toFixed(1)}`,
   );
   lines.push(
-    `  ${DIM}avg duration:${RESET} ${stats.avgDurationMs === null ? 'n/a' : `${Math.round(stats.avgDurationMs)}ms`}`,
+    `  ${s.dim}avg duration:${s.reset} ${stats.avgDurationMs === null ? 'n/a' : `${Math.round(stats.avgDurationMs)}ms`}`,
   );
   const totalCostSuffix = stats.totalUsage.cost
     ? ` (${formatCost(stats.totalUsage.cost)})`
     : '';
   lines.push(
-    `  ${DIM}total tokens:${RESET} ${stats.totalUsage.prompt} in / ${stats.totalUsage.completion} out${totalCostSuffix}`,
+    `  ${s.dim}total tokens:${s.reset} ${stats.totalUsage.prompt} in / ${stats.totalUsage.completion} out${totalCostSuffix}`,
   );
 
   return lines.join('\n');
@@ -339,16 +440,17 @@ export function formatStats(stats) {
 // over the same workspace otherwise blend into a single rate -- which defeats
 // the comparison docs/usage.md tells operators to make when picking one.
 /**
- * @param {Array<import('./stats.mjs').ReviewerStats>} [reviewModels]
+ * @param {Array<import('./stats.mjs').ReviewerStats>|undefined} reviewModels
+ * @param {Palette} s
  * @returns {string[]}
  */
-function reviewerLines(reviewModels) {
+function reviewerLines(reviewModels, s) {
   if (!reviewModels) {
     return [];
   }
   return reviewModels.map(
     (entry) =>
-      `    ${DIM}${entry.model}:${RESET} ${entry.attempted} reviewed${DIM}  passed:${RESET} ${pctOrNA(entry.passRate)}${DIM}  grounded:${RESET} ${pctOrNA(entry.groundedRate)}${DIM}  no verdict:${RESET} ${pctOrNA(entry.verdictMissingRate)}`,
+      `    ${s.dim}${entry.model}:${s.reset} ${entry.attempted} reviewed${s.dim}  passed:${s.reset} ${pctOrNA(entry.passRate)}${s.dim}  grounded:${s.reset} ${pctOrNA(entry.groundedRate)}${s.dim}  no verdict:${s.reset} ${pctOrNA(entry.verdictMissingRate)}`,
   );
 }
 
@@ -362,49 +464,61 @@ function pctOrNA(fraction) {
 
 // --- helpers ---
 
-function summariseArgs(name, args) {
+/**
+ * @param {string} name
+ * @param {{ path?: string, glob?: string, pattern?: string, command?: string }} args
+ * @param {Palette} s
+ * @returns {string}
+ */
+function summariseArgs(name, args, s) {
   if (!args) {
     return '';
   }
   if (name === 'read_file' || name === 'write_file' || name === 'edit_file') {
-    return DIM + (args.path || '') + RESET;
+    return s.dim + (args.path || '') + s.reset;
   }
   if (name === 'list_files') {
-    return DIM + (args.path || '.') + RESET;
+    return s.dim + (args.path || '.') + s.reset;
   }
   if (name === 'search') {
     const scope = [args.path, args.glob].filter(Boolean).join(' ');
     const text = scope
       ? `${args.pattern || ''} (${scope})`
       : args.pattern || '';
-    return DIM + text + RESET;
+    return s.dim + text + s.reset;
   }
   if (name === 'run_command') {
-    return DIM + (args.command || '') + RESET;
+    return s.dim + (args.command || '') + s.reset;
   }
-  return DIM + JSON.stringify(args) + RESET;
+  return s.dim + JSON.stringify(args) + s.reset;
 }
 
-function summariseResult(name, result) {
+/**
+ * @param {string} name
+ * @param {{ content?: string, files?: Array, matches?: Array, exitCode?: number, image?: { path: string } }} result
+ * @param {Palette} s
+ * @returns {string}
+ */
+function summariseResult(name, result, s) {
   if (name === 'read_file' && result.content) {
     const lines = result.content.split('\n').length;
-    return `${DIM}${lines} lines${RESET}`;
+    return `${s.dim}${lines} lines${s.reset}`;
   }
   if (name === 'list_files' && result.files) {
-    return `${DIM}${result.files.length} entries${RESET}`;
+    return `${s.dim}${result.files.length} entries${s.reset}`;
   }
   if (name === 'write_file') {
-    return `${DIM}written${RESET}`;
+    return `${s.dim}written${s.reset}`;
   }
   if (name === 'search' && result.matches) {
-    return `${DIM}${result.matches.length} matches${RESET}`;
+    return `${s.dim}${result.matches.length} matches${s.reset}`;
   }
   if (name === 'run_command') {
     const code = result.exitCode === 0 ? 'exit 0' : `exit ${result.exitCode}`;
-    return DIM + code + RESET;
+    return s.dim + code + s.reset;
   }
   if (name === 'view_image' && result.image) {
-    return `${DIM}viewing ${result.image.path}${RESET}`;
+    return `${s.dim}viewing ${result.image.path}${s.reset}`;
   }
   return '';
 }

@@ -13,6 +13,22 @@ No open items.
 
 ## Fixed
 
+- **#17** a monitor grepping a redirected `kodr loop` log could not see the
+  events it was for: every reporter line carried ANSI escapes, so
+  `grep 'verify: pass'` found nothing (the summary is `verify:` RESET then
+  GREEN `pass`), and nothing in `src/` honoured `NO_COLOR`. Found operating
+  the third CRM dogfooding run (`docs/openshell-crm-postmortem.md`, "A monitor
+  that could not see the events it was for"). Kodr's own lines are now plain
+  text when their stream is not a TTY or `NO_COLOR` is non-empty;
+  `FORCE_COLOR` (non-empty, not `0`) keeps colour through a pipe, and
+  `NO_COLOR` beats it. The CLI decides once per stream (stderr for the
+  reporter, stdout for `models`/`doctor`/`stats`) and threads a `color`
+  boolean into the format.mjs builders, the terminal reporter, `run()` and the
+  review pass; the builders stay pure. JSON, `--events` and ACP are
+  byte-identical, and the full-screen TUI keeps its colour. Unit tests cover
+  the decision and every builder; piped `kodr stats` and `kodr run`
+  subprocesses prove the wiring. Spec: `plain-output.yaml`.
+
 - **#15** `--max-output-tokens` / `KODR_MAX_OUTPUT_TOKENS` now supplies a
   per-request `max_tokens` cap to every model phase and provider (default 0
   preserves the provider default). The client retains `finish_reason`; a
