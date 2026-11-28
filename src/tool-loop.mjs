@@ -431,6 +431,7 @@ export async function runToolLoop(params) {
  * @param {object} [ctx.hookCtx]
  * @param {object} [ctx.gate]
  * @param {RepeatTracker} [ctx.repeatTracker]
+ * @param {RepeatCycleTracker} [ctx.repeatCycleTracker]
  * @returns {Promise<{ completed: boolean, finalText: string, usedTools: boolean, toolEvents?: Array }>}
  */
 export async function processModelResponse(response, ctx) {
@@ -615,6 +616,7 @@ export function remainingRunBudgetMs(startedAt, maxRunMs) {
  * @param {object} [hookCtx]
  * @param {object} [gate]
  * @param {RepeatTracker} [repeatTracker]
+ * @param {Array} [toolEvents] Collects each executed call and its result
  * @returns {Promise<number>} Number of executed calls
  */
 export async function executeNativeToolCalls(
@@ -824,6 +826,7 @@ async function executeOneNativeCall(
  * @param {object} [hookCtx]
  * @param {object} [gate]
  * @param {RepeatTracker} [repeatTracker]
+ * @param {Array} [toolEvents] Collects each executed call and its result
  * @returns {Promise<boolean>}
  */
 export async function executeRecoveredTextToolCall(
