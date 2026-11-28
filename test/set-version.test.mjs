@@ -19,11 +19,11 @@ describe('nextVersion', () => {
 describe('stampVersion', () => {
   it('rewrites only the version field, preserving formatting', () => {
     const raw =
-      '{\n  "name": "kodr2",\n  "version": "0.2.0",\n  "type": "module"\n}\n';
+      '{\n  "name": "kodr",\n  "version": "0.2.0",\n  "type": "module"\n}\n';
     const out = stampVersion(raw, '0.2.94');
     assert.equal(
       out,
-      '{\n  "name": "kodr2",\n  "version": "0.2.94",\n  "type": "module"\n}\n',
+      '{\n  "name": "kodr",\n  "version": "0.2.94",\n  "type": "module"\n}\n',
     );
   });
 

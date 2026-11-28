@@ -18,8 +18,8 @@ The [quick start](../README.md#quick-start) runs directly from a clone without
 installation. To also put that clone's `kodr` command on your PATH:
 
 ```bash
-git clone https://github.com/paulkohler/kodr2.git
-cd kodr2
+git clone https://github.com/paulkohler/kodr.git
+cd kodr
 npm run install-local
 ```
 

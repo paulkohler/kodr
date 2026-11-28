@@ -7,12 +7,12 @@ a time, each either a plain `kodr run` task (hard-gated by `npm test`) or a
 
 Three files live here, and they have different jobs:
 
-| File | What it is |
-| --- | --- |
-| [`TASKS.md`](./TASKS.md) | The checklist. Copied into the target repo as-is; this is all the loop reads. |
-| [`AGENTS.md`](./AGENTS.md) | Workspace guidance — stack, layout, API shape, style. Copied in too; Kodr reads it into **every** run's system prompt, so it stays short. |
-| [`skills/`](./skills/) | On-demand guidance. Copied to `.kodr/skills/`; the model sees each skill's one-line description and loads the body with `load_skill` when it applies. |
-| `README.md` | This file. Setup and rationale — **not** copied into the target repo. |
+| File                       | What it is                                                                                                                                            |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`TASKS.md`](./TASKS.md)   | The checklist. Copied into the target repo as-is; this is all the loop reads.                                                                         |
+| [`AGENTS.md`](./AGENTS.md) | Workspace guidance — stack, layout, API shape, style. Copied in too; Kodr reads it into **every** run's system prompt, so it stays short.             |
+| [`skills/`](./skills/)     | On-demand guidance. Copied to `.kodr/skills/`; the model sees each skill's one-line description and loads the body with `load_skill` when it applies. |
+| `README.md`                | This file. Setup and rationale — **not** copied into the target repo.                                                                                 |
 
 The `AGENTS.md`/skill split is deliberate. `AGENTS.md` costs context on every
 run, so it holds only what applies to all of them; `skills/sqlite-testing/`
@@ -21,7 +21,7 @@ costs nothing until it's loaded. That skill exists because test-file
 contamination against the shared SQLite database is what parked a phase across
 two separate runs — see the notes at the end.
 
-This expands on two prior runs of the same idea: `kodr2-no-deps-crm` (built
+This expands on two prior runs of the same idea: `kodr-no-deps-crm` (built
 with `kodr run`/`kodr goal` directly) and a comparison repo that built the
 identical 8-phase plan with Claude Code driving the same local model instead of
 Kodr's own harness, to isolate the harness as the variable. Both stopped at
@@ -41,7 +41,7 @@ Set `KODR` and `CRM`, then paste the rest as-is. Every line matters; the notes
 below say why.
 
 ```bash
-KODR=/path/to/kodr2
+KODR=/path/to/kodr
 CRM=/path/to/a/throwaway/crm
 
 # 1. A git repo. The ratchet commits every green phase and reverts every
@@ -87,7 +87,7 @@ kodr stats                          # heal / retry / verify rates for the run
 **Why each override:**
 
 - `RESET_PATHS=data` — phase 0 scaffolds SQLite under `data/`, which is
-  gitignored, and `git reset --hard` only reverts *tracked* files. Without
+  gitignored, and `git reset --hard` only reverts _tracked_ files. Without
   this, a parked phase's schema changes survive its own revert and poison every
   later phase, invisibly. A live run of this exact plan hit that: three parked
   phases left permanent drift in `data/crm.db` with zero trace in any commit.
@@ -129,7 +129,7 @@ every stage change, and computed fields on deal read.
 a contact or a deal. Additive only — this phase should touch no existing
 endpoint (contrast with phase 5).
 
-**5 — Auth retrofit** *(GOAL)*. Deliberately invasive: every endpoint from
+**5 — Auth retrofit** _(GOAL)_. Deliberately invasive: every endpoint from
 phases 1–4 needs an owner check retrofitted onto it. The first of this plan's
 "did the model actually touch everywhere it needed to" phases — a test suite can
 assert individual routes are scoped, but "every existing endpoint, with no
@@ -141,7 +141,7 @@ double-check by reading the routes itself, the way the
 endpoint. Cross-cutting like phase 5, but mechanically testable per endpoint —
 so it stays a plain task.
 
-**7 — Cross-entity search** *(GOAL)*. A single `/search-all` endpoint that has
+**7 — Cross-entity search** _(GOAL)_. A single `/search-all` endpoint that has
 to actually cover every entity, not just the easy ones. A prior run of this
 exact feature shipped with deals silently missing from the results despite the
 README and the tests both claiming full coverage — the test suite passed the
@@ -152,7 +152,7 @@ whole time. That's the textbook case for a grounded judge instead of trusting
 by stage, conversion rate, and a leaderboard by owner. A good check that the
 data model from phases 1–3 was sound enough to report on without restructuring.
 
-**9 — Hardening** *(GOAL)*. Rate limiting, plus an audit of every route for a
+**9 — Hardening** _(GOAL)_. Rate limiting, plus an audit of every route for a
 consistent error shape and complete README coverage. "Every route" and "the
 README documents every endpoint" are claims about the whole codebase, not a
 single new behaviour.
@@ -169,7 +169,7 @@ happens to the bad rows, not the happy path.
 dependency — this repo stays zero-dependency, so "background jobs" means a
 `setInterval`-driven loop, not a new package.
 
-**14 — Multi-tenant organizations** *(GOAL)*. The biggest retrofit in the plan:
+**14 — Multi-tenant organizations** _(GOAL)_. The biggest retrofit in the plan:
 every entity, every endpoint, every report, and the two background features all
 need organization scoping layered on top of the owner scoping phase 5 added.
 Same shape as phase 5, just bigger.
@@ -182,7 +182,7 @@ Same shape as phase 5, just bigger.
   phase worth watching live before walking away.
 - **A parked phase stops the run, and should.** `phased-loop.sh` reverts the
   partial work, marks the line `[!]`, commits that mark, and exits — because
-  this is a *phase* plan and everything after a parked phase would be built on
+  this is a _phase_ plan and everything after a parked phase would be built on
   a foundation that was just reverted. A live run proved the point: it parked
   the Notes/Tasks phase and then spent the next (judged, so expensive) phase
   retrofitting ownership scoping across "companies, contacts, deals, notes,
@@ -191,7 +191,7 @@ Same shape as phase 5, just bigger.
   hand or reword its checklist line and relaunch — the loop resumes at the
   first unchecked item. `STOP_ON_PARK=0` carries on regardless.
 - **`GOAL_MAX_ATTEMPTS` (default 4) is per judged phase**, and those phases are
-  the expensive ones: each attempt is a full build *plus* a read-only judge pass
+  the expensive ones: each attempt is a full build _plus_ a read-only judge pass
   over the workspace.
 - **The Notes/Tasks phase is harder than it reads**, and that's why the
   `sqlite-testing` skill exists. It adds the second and third

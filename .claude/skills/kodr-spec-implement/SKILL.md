@@ -1,6 +1,6 @@
 ---
 name: kodr-spec-implement
-description: Use when implementing or changing behavior in Kodr (kodr2) that has a spec in specs/, or when a code change needs its spec brought back into sync. Covers reading every spec that touches the change (not just the obvious one), hunting the whole repo for stale prose describing the old behavior, syncing constraints/tests bullets, running the full suite rather than the touched file, and flipping status when work lands. Trigger on "implement <spec>", "update the read_file tool", "add a hook", or any src/ change that has a specs/*.yaml file behind it.
+description: Use when implementing or changing behavior in Kodr that has a spec in specs/, or when a code change needs its spec brought back into sync. Covers reading every spec that touches the change (not just the obvious one), hunting the whole repo for stale prose describing the old behavior, syncing constraints/tests bullets, running the full suite rather than the touched file, and flipping status when work lands. Trigger on "implement <spec>", "update the read_file tool", "add a hook", or any src/ change that has a specs/*.yaml file behind it.
 model: sonnet
 ---
 

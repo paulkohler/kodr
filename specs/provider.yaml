@@ -13,11 +13,11 @@ description: >
   control today (tracked upstream: lmstudio-ai/lmstudio-bug-tracker#1250,
   open, no ETA) and its alternative /api/v1/chat endpoint that does support
   reasoning has no client-side tool-calling -- only server-side MCP/plugin
-  tool execution, which is incompatible with kodr2's tool-loop (path-jailed
+  tool execution, which is incompatible with kodr's tool-loop (path-jailed
   execution, run budgets, per-tool hooks, all owned by the harness). Rather
-  than fork kodr2's call shape per turn type, reasoning is added via a second
+  than fork kodr's call shape per turn type, reasoning is added via a second
   provider -- OpenRouter -- which exposes many reasoning-capable models
-  behind the same OpenAI-compatible contract kodr2 already speaks, so
+  behind the same OpenAI-compatible contract kodr already speaks, so
   tool-calling is untouched.
 
 inputs:
@@ -115,7 +115,7 @@ outputs:
       reasoning is requested, the response message carries the provider's
       reasoning fields verbatim (OpenRouter: message.reasoning string,
       message.reasoning_details array) -- passed through, not parsed or
-      interpreted by kodr2. usage.cost is OpenRouter's own reported USD
+      interpreted by kodr. usage.cost is OpenRouter's own reported USD
       cost for the call, captured verbatim; always 0 for lmstudio (a local
       backend genuinely has no cost)
   models:
@@ -157,7 +157,7 @@ outputs:
       callers must check capabilities.modelLifecycle before accessing it,
       not call a no-op. Ollama has no lms-equivalent CLI: it auto-loads a
       model on first request and unloads it after its own keep_alive
-      window, with no explicit load/unload/verify step for kodr2 to own
+      window, with no explicit load/unload/verify step for kodr to own
   ejectModel:
     type: function
     description: >
@@ -168,7 +168,7 @@ outputs:
 provider-routing:
   description: >
     OpenRouter-only: see https://openrouter.ai/docs/features/provider-routing.
-    kodr2 sends an opinionated `provider` object in every openrouter chat
+    kodr sends an opinionated `provider` object in every openrouter chat
     request body by default -- { zdr: true, data_collection: "deny" } --
     unless noZdr/allowDataCollection turn either off, plus an optional
     `order` array when providerOrder is set. The whole `provider` key is
@@ -214,7 +214,7 @@ constraints:
     openrouter's auth token comes only from the OPENROUTER_API_KEY
     environment variable -- never a CLI flag (avoids landing in shell
     history or a process listing) and never a config file (no config file
-    exists in kodr2 today; not introduced by this feature)
+    exists in kodr today; not introduced by this feature)
   - >
     Missing OPENROUTER_API_KEY when provider is openrouter is a startup
     error, not a request-time 401 surfaced after the model already started
@@ -230,11 +230,11 @@ constraints:
     Authorization: Bearer $OLLAMA_API_KEY; when unset, it sends no auth
     header, same as lmstudio. Whether a key is actually needed depends
     entirely on baseUrl (unneeded for a local install, required for
-    https://ollama.com/v1) -- kodr2 doesn't try to infer that from the URL
+    https://ollama.com/v1) -- kodr doesn't try to infer that from the URL
     and enforce it; a missing key against a URL that needs one surfaces as
-    a normal HTTP 401/403 from Ollama, not a kodr2-side startup error
+    a normal HTTP 401/403 from Ollama, not a kodr-side startup error
   - >
-    reasoning is passed through unmodified in both directions: kodr2 sends
+    reasoning is passed through unmodified in both directions: kodr sends
     { reasoning: { enabled: true } } and forwards whatever reasoning /
     reasoning_details fields come back on message, without parsing,
     summarizing, or stripping them -- display/formatting of reasoning

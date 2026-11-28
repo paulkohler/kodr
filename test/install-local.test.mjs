@@ -12,7 +12,7 @@ const ROOT = resolve(import.meta.dirname, '..');
 let dir;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'kodr2-bin-'));
+  dir = await mkdtemp(join(tmpdir(), 'kodr-bin-'));
 });
 
 afterEach(async () => {

@@ -1,6 +1,6 @@
 ---
 name: kodr-spec-author
-description: Use when writing a new specs/*.yaml file for Kodr (kodr2), or evolving an existing one — including a feature that emerged mid-conversation with no explicit "add a spec" request. Covers the canonical spec shape (name/status/description/inputs/outputs/constraints/tests), when to reach for the optional approach:/deliverables: sections, the repo's constraint-bullet voice, and keeping status honest through the proposed→accepted→implemented→deprecated lifecycle. Trigger on "write a spec for X", "propose a new feature", or any src/ change that doesn't yet have a specs/ file behind it.
+description: Use when writing a new specs/*.yaml file for Kodr, or evolving an existing one — including a feature that emerged mid-conversation with no explicit "add a spec" request. Covers the canonical spec shape (name/status/description/inputs/outputs/constraints/tests), when to reach for the optional approach:/deliverables: sections, the repo's constraint-bullet voice, and keeping status honest through the proposed→accepted→implemented→deprecated lifecycle. Trigger on "write a spec for X", "propose a new feature", or any src/ change that doesn't yet have a specs/ file behind it.
 model: sonnet
 ---
 

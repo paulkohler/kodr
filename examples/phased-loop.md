@@ -76,19 +76,19 @@ multi-tenancy) or where "tests are green" has already been seen to lie
 ```bash
 mkdir -p /path/to/a/throwaway/crm && cd /path/to/a/throwaway/crm
 git init -q
-cp /path/to/kodr2/examples/crm/TASKS.md .
-cp /path/to/kodr2/examples/crm/AGENTS.md .
+cp /path/to/kodr/examples/crm/TASKS.md .
+cp /path/to/kodr/examples/crm/AGENTS.md .
 git add -A && git commit -qm "checklist"   # the loop refuses to start without one
 
 # defaults: MAX_ATTEMPTS=3, GOAL_MAX_ATTEMPTS=4, TEST_CMD="npm test"
-/path/to/kodr2/examples/phased-loop.sh
+/path/to/kodr/examples/phased-loop.sh
 
 # override
-GOAL_MAX_ATTEMPTS=6 RUN_MS=1800000 /path/to/kodr2/examples/phased-loop.sh
+GOAL_MAX_ATTEMPTS=6 RUN_MS=1800000 /path/to/kodr/examples/phased-loop.sh
 
 # a big local model can outrun the 10-minute default per-request ceiling well
 # before RUN_MS's own budget is used up; raise both for a long overnight run
-RUN_MS=1800000 REQUEST_TIMEOUT_MS=1200000 /path/to/kodr2/examples/phased-loop.sh
+RUN_MS=1800000 REQUEST_TIMEOUT_MS=1200000 /path/to/kodr/examples/phased-loop.sh
 ```
 
 Green items flip to `- [x]`, parked ones to `- [!]` — same convention as

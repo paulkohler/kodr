@@ -17,8 +17,8 @@ Try the included bug-fixing demo directly from a clone. No npm install or
 build step is needed:
 
 ```bash
-git clone https://github.com/paulkohler/kodr2.git
-cd kodr2
+git clone https://github.com/paulkohler/kodr.git
+cd kodr
 node bin/kodr.mjs doctor
 node bin/kodr.mjs "Fix the bug in slugify.mjs without changing the tests" --cwd examples/quickstart --test "node --test"
 git diff -- examples/quickstart
@@ -43,7 +43,7 @@ and pass `--model MODEL_ID` to both commands.
 Install the `kodr` command, then switch to the project you want to change:
 
 ```bash
-npm install -g github:paulkohler/kodr2
+npm install -g github:paulkohler/kodr
 cd /path/to/your/project
 kodr doctor
 kodr "fix the failing test" --test "npm test"

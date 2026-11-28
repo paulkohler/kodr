@@ -296,7 +296,7 @@ constraints:
   - >
     `--upload LOCAL[:DEST]` places the directory at DEST/<basename(LOCAL)>,
     not at DEST. Uploading the checkout to /sandbox/kodr yielded
-    /sandbox/kodr/kodr2/bin/kodr.mjs and a MODULE_NOT_FOUND on the first
+    /sandbox/kodr/kodr/bin/kodr.mjs and a MODULE_NOT_FOUND on the first
     attempt; plan every sandbox path as DEST/<basename>. .gitignore filtering
     is on by default and has to be switched off for this wrapper -- see the
     --no-git-ignore constraint below

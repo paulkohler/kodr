@@ -53,7 +53,7 @@ KODR_SHELL_BUILD=1 scripts/kodr-shell.sh --version
 Then run from the directory you want as the workspace:
 
 ```bash
-cd /path/to/your/repo && /path/to/kodr2/scripts/kodr-shell.sh run "add input validation"
+cd /path/to/your/repo && /path/to/kodr/scripts/kodr-shell.sh run "add input validation"
 ```
 
 Everything after the script name is forwarded to `kodr`, so the usual flags

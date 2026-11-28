@@ -112,7 +112,7 @@ constraints:
     would take minutes and would tempt a future reader to delete the case.
   - >
     Each test runs in its own temp git repo with a local user.name/user.email
-    and a seeded TASKS.md, torn down after. No test touches the kodr2 repo
+    and a seeded TASKS.md, torn down after. No test touches the kodr repo
     itself — several cases assert on `git reset --hard`, `git clean -fd` and
     `rm -rf`, which must never be pointed at a real working tree.
   - >

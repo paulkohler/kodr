@@ -1,4 +1,4 @@
-# Kodr 2 — Proposal
+# Kodr — Proposal
 
 A targeted, opinionated rebuild of the Kodr coding assistant. Not a port of kodr v1 — a fresh codebase that takes the hard-won lessons from 264 phases and applies them to a narrower, sharper tool.
 
@@ -38,7 +38,7 @@ Kodr v1 grew into ~29k lines across 60+ source files. The journey was the point 
 
 ## Design principles
 
-1. **One job, done well.** Kodr 2 is a one-shot coding harness with continuation support. It reads a prompt, assembles context, calls the model, applies the result, verifies it, and optionally heals. That's it.
+1. **One job, done well.** Kodr is a one-shot coding harness with continuation support. It reads a prompt, assembles context, calls the model, applies the result, verifies it, and optionally heals. That's it.
 
 2. **Tools from day one.** The model gets tools to read files, write files, run commands, and search. The tool loop is the primary execution mode — not JSON envelope extraction. If the model's tool-call support is poor, that's a model problem, not a harness problem.
 
@@ -53,7 +53,7 @@ Kodr v1 grew into ~29k lines across 60+ source files. The journey was the point 
 ## Architecture
 
 ```
-kodr2/
+kodr/
   bin/kodr.mjs              # CLI entry point
   src/
     cli.mjs                  # Argument parsing, dispatch
@@ -322,7 +322,7 @@ That's the walking skeleton. Everything else (search, edit_file, run_command, ve
 
 ## Relationship to v1
 
-Kodr 2 is not a fork or refactor of v1. It's a clean-room rebuild informed by v1's experience. Specific things carried forward as knowledge, not code:
+Kodr is not a fork or refactor of v1. It's a clean-room rebuild informed by v1's experience. Specific things carried forward as knowledge, not code:
 
 - The harness loop shape (context → model → apply → verify → heal)
 - Safe-writes path jailing approach
