@@ -70,19 +70,23 @@ describe('tui-state', () => {
     assert.equal(state.status, 'idle');
   });
 
-  it('applyUsage adds tokens and cost from a summary', () => {
+  it('applyUsage sets tokens to the last call and adds cost from a summary', () => {
     const state = createTuiState();
-    applyUsage(state, { prompt: 10, completion: 5, cost: 0.01 });
-    applyUsage(
-      state,
-      /** @type {{ prompt: number, completion: number, cost: number }} */ ({
-        prompt: 3,
-        completion: 2,
-      }),
-    );
-    assert.equal(state.tokensIn, 13);
-    assert.equal(state.tokensOut, 7);
-    assert.equal(state.cost, 0.01);
+    applyUsage(state, {
+      usage: { prompt: 30, completion: 9, cost: 0.01 },
+      lastCall: { prompt: 20, completion: 5 },
+    });
+    applyUsage(state, {
+      usage: { prompt: 60, completion: 4, cost: 0.02 },
+      lastCall: { prompt: 35, completion: 2 },
+    });
+    assert.equal(state.lastPromptTokens, 35, 'the latest call, not a sum');
+    assert.equal(state.lastCompletionTokens, 2);
+    assert.ok(Math.abs(state.cost - 0.03) < 1e-9, 'cost still accumulates');
+
+    // A summary with no completed call leaves the last known counts alone.
+    applyUsage(state, { usage: { prompt: 0, completion: 0, cost: 0 } });
+    assert.equal(state.lastPromptTokens, 35);
   });
 
   it('insert adds a character at the cursor and advances it', () => {

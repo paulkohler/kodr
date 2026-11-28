@@ -215,9 +215,17 @@ describe('dispatchCommand', () => {
     const session = makeSession({
       messages: [{ role: 'user', content: 'hi' }],
     });
+    idle.lastPromptTokens = 5000;
+    idle.lastCompletionTokens = 40;
     const cleared = dispatchCommand('/clear', idle, session);
     assert.equal(cleared.effect, 'clear');
     assert.deepEqual(session.messages, []);
+    assert.equal(
+      idle.lastPromptTokens,
+      0,
+      'an empty conversation has no context',
+    );
+    assert.equal(idle.lastCompletionTokens, 0);
 
     const busy = createTuiState();
     setRunning(busy, true);
@@ -284,14 +292,24 @@ describe('dispatchCommand', () => {
     assert.match(plain(state).join('\n'), /unavailable while a run is active/);
   });
 
-  it('/context prints the window and token counts', () => {
+  it("/context prints the window and the last call's token counts", () => {
     const state = createTuiState();
-    state.tokensIn = 120;
-    state.tokensOut = 34;
+    state.lastPromptTokens = 2048;
+    state.lastCompletionTokens = 34;
     dispatchCommand('/context', state, makeSession({ contextWindow: 8192 }));
     const text = plain(state).join('\n');
     assert.match(text, /context window: 8192/);
-    assert.match(text, /120 in \/ 34 out/);
+    assert.match(text, /last call: 2048 in \/ 34 out/);
+    assert.match(text, /25% of window/);
+  });
+
+  it('/context omits the window share when the window is auto-detected', () => {
+    const state = createTuiState();
+    state.lastPromptTokens = 2048;
+    dispatchCommand('/context', state, makeSession());
+    const text = plain(state).join('\n');
+    assert.match(text, /context window: auto-detected/);
+    assert.ok(!text.includes('% of window'));
   });
 
   it('/cost prints the accumulated cost', () => {

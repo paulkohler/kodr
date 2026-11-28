@@ -91,7 +91,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/stop`, `/cancel`      | Abort the in-flight run (via the cancel path) without quitting |
 | `/model [id]`           | Show the current model, or switch to another for the next turn |
 | `/provider`             | Show the current provider                                      |
-| `/context`, `/tokens`   | Show context-window and token counts for the session           |
+| `/context`, `/tokens`   | Show the context window and the last call's token counts       |
 | `/cost`                 | Show accumulated cost (OpenRouter; `$0` locally)               |
 | `/diff`                 | Show the `git diff` of everything changed this session         |
 | `/history`, `/messages` | Show the conversation so far                                   |

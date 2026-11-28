@@ -52,7 +52,7 @@ const DEFAULT_MAX_TURNS = 3;
  * @param {number} [params.maxCostUsd] - Run spend ceiling in USD (0 disables); a
  *   heal turn that crosses it stops the repair
  * @param {number} [params.spentUsd] - What the run cost before repair started
- * @returns {Promise<{ healed: boolean, turns: number, verification: { passed: boolean, output: string }, compactions: number, usage: { prompt: number, completion: number, cost: number }, retries: number }>}
+ * @returns {Promise<{ healed: boolean, turns: number, verification: { passed: boolean, output: string }, compactions: number, usage: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number }, retries: number }>}
  */
 export async function heal(params) {
   const {
@@ -95,6 +95,8 @@ export async function heal(params) {
   let compactions = 0;
   let totalRetries = 0;
   const totalUsage = { prompt: 0, completion: 0, cost: 0 };
+  /** @type {{ prompt: number, completion: number } | undefined} */
+  let lastCall;
 
   for (let turn = 1; turn <= maxTurns; turn++) {
     reporter.healTurn({ turn, max: maxTurns });
@@ -150,6 +152,9 @@ ${lastOutput}
     totalUsage.prompt += loop.usage.prompt;
     totalUsage.completion += loop.usage.completion;
     totalUsage.cost += loop.usage.cost || 0;
+    if (loop.lastCall) {
+      lastCall = loop.lastCall;
+    }
     compactions += loop.compactions || 0;
     totalRetries += loop.retries || 0;
 
@@ -163,6 +168,7 @@ ${lastOutput}
         verification: lastResult ?? failure,
         compactions,
         usage: totalUsage,
+        lastCall,
         retries: totalRetries,
       };
     }
@@ -177,6 +183,7 @@ ${lastOutput}
         verification: result,
         compactions,
         usage: totalUsage,
+        lastCall,
         retries: totalRetries,
       };
     }
@@ -196,6 +203,7 @@ ${lastOutput}
         verification: result,
         compactions,
         usage: totalUsage,
+        lastCall,
         retries: totalRetries,
       };
     }
@@ -208,6 +216,7 @@ ${lastOutput}
         verification: result,
         compactions,
         usage: totalUsage,
+        lastCall,
         retries: totalRetries,
       };
     }
@@ -229,6 +238,7 @@ ${lastOutput}
     verification: finalResult,
     compactions,
     usage: totalUsage,
+    lastCall,
     retries: totalRetries,
   };
 }

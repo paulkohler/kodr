@@ -13,7 +13,7 @@
  */
 
 import { formatNotice } from './format.mjs';
-import { pushLine } from './tui-state.mjs';
+import { pushLine, resetContextTokens } from './tui-state.mjs';
 
 /** Cyan caret an echoed prompt or command line carries in scrollback. */
 export const PROMPT_ECHO = '\x1b[36m›\x1b[0m';
@@ -264,6 +264,7 @@ function cmdClear(state, _arg, session) {
     return rejectWhileBusy(state, '/clear');
   }
   session.messages = [];
+  resetContextTokens(state);
   note(state, 'conversation cleared; the next prompt starts fresh');
   return { effect: 'clear' };
 }
@@ -318,11 +319,20 @@ function cmdContext(state, _arg, session) {
   const window = session.contextWindow
     ? String(session.contextWindow)
     : 'auto-detected';
+  const tokens = `${state.lastPromptTokens} in / ${state.lastCompletionTokens} out`;
   note(
     state,
-    `context window: ${window} · tokens: ${state.tokensIn} in / ${state.tokensOut} out`,
+    `context window: ${window} · last call: ${tokens}${windowShare(state.lastPromptTokens, session.contextWindow)}`,
   );
   return { effect: 'none' };
+}
+
+/** " · N% of window" for a known window, or '' when it's auto-detected. */
+function windowShare(tokens, contextWindow) {
+  if (!contextWindow) {
+    return '';
+  }
+  return ` · ${Math.round((tokens / contextWindow) * 100)}% of window`;
 }
 
 function cmdCost(state) {

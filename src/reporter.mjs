@@ -66,7 +66,7 @@ import {
  * @property {(params: { promptTokens: number, limit: number }) => void} compaction
  * @property {(result: { passed: boolean, output: string, command: string }) => void} verification
  * @property {(params: { turn: number, max: number }) => void} healTurn
- * @property {(result: { stoppedReason?: string, filesChanged?: string[], verification?: { passed: boolean }, healed?: boolean, retries?: number, commits?: object, usage?: { prompt: number, completion: number, cost: number } }) => void} summary
+ * @property {(result: { stoppedReason?: string, filesChanged?: string[], verification?: { passed: boolean }, healed?: boolean, retries?: number, commits?: object, usage?: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number } }) => void} summary
  * @property {(name: string) => void} phase
  */
 
@@ -193,6 +193,7 @@ export function createJsonReporter(options = {}) {
         stoppedReason: result.stoppedReason,
         filesChanged: result.filesChanged,
         usage: result.usage,
+        lastCall: result.lastCall,
       }),
     phase: (name) => event('phase', { name }),
   };

@@ -125,12 +125,21 @@ describe('formatSummary', () => {
     assert.ok(out.includes('b.mjs'));
   });
 
-  it('includes token usage', () => {
+  it("shows the last call's tokens, not the run's summed usage", () => {
     const out = formatSummary({
-      usage: { prompt: 100, completion: 50, cost: 0 },
+      usage: { prompt: 9000, completion: 700, cost: 0 },
+      lastCall: { prompt: 3100, completion: 120 },
     });
-    assert.ok(out.includes('100'));
-    assert.ok(out.includes('50'));
+    assert.match(out, /tokens \(last call\):.* 3100 in \/ 120 out/);
+    assert.ok(!out.includes('9000'), 'the summed prompt is not shown');
+  });
+
+  it("keeps the run's total cost alongside the last call", () => {
+    const out = formatSummary({
+      usage: { prompt: 9000, completion: 700, cost: 0.0042 },
+      lastCall: { prompt: 3100, completion: 120 },
+    });
+    assert.ok(out.includes('$0.0042'));
   });
 
   it('includes retries when at least one happened', () => {

@@ -105,6 +105,15 @@ outputs:
       (OpenRouter; always 0 for LM Studio) across the whole run, including
       the build loop, any heal turns, the review pass, and the memory
       retrospective (see specs/model-client.yaml, specs/provider.yaml)
+  lastCall:
+    type: object
+    description: >
+      { prompt, completion } -- token counts of the conversation's most recent
+      model call (the build loop's, or the last heal turn's when heal ran;
+      the compaction call for a manual /compact). The prompt figure is how
+      full the context is now. The run summary and the TUI show this rather
+      than usage's sums, since summing every call's prompt re-counts the same
+      history each turn. Absent when no call completed.
   metadata:
     type: object
     description: >
@@ -290,18 +299,23 @@ constraints:
   - Healing only attempted when verification fails
   - CLI exits non-zero when final verification fails
   - CLI accepts -p/--prompt as a compatibility alias for prompt text
+  - The run summary's token line reports the last model call (result.lastCall), not usage's sums -- a summed prompt count re-counts the whole history every turn (a short session read 1001550 in), so it neither tracks spend (cost does) nor shows how full the context is; the last call's prompt does. usage keeps the sums for cost budgets, stats, and saved records
   - CLI --json prints a single machine-readable run summary to stdout (implies --quiet) so an external harness/adapter can record outcome and cost; for container runs combine with --no-save / --runs-dir and run without --test
   - CLI --no-fail (or KODR_NO_FAIL) makes the process always exit 0; for external-verifier runs where the verifier is the judge and a non-zero agent exit would be recorded as a harness error rather than a clean reward 0
   - CLI --debug (or KODR_DEBUG) writes a JSONL sidecar of every model request's raw request/response next to the run transcript (see specs/debug-log.yaml); off by default, unaffected by --no-save since it's itself an explicit request for on-disk output
 
 tests:
   unit:
+    - the tool loop reports its most recent model call's prompt/completion tokens as lastCall, alongside the summed usage
+    - heal returns its last turn's call as lastCall, which replaces the build loop's on the run result
+    - formatSummary prints the last call's tokens (labelled as such), not the run's summed usage, and keeps the run's total cost
     - parseArgs extracts prompt from "kodr run 'text'"
     - parseArgs extracts prompt from shorthand "kodr 'text'"
     - parseArgs extracts prompt from -p/--prompt
     - parseArgs handles all flag variants
     - CLI process failure follows final verification failure
     - summarizeResult produces a compact machine-readable run summary
+    - summarizeResult surfaces lastCall next to the summed usage, null when no call ran
     - summarizeResult surfaces a no-op completion
     - a run that completes without touching the workspace sets noOpCompletion and emits a notice
     - retries from the main tool loop, heal, review, and memory are summed into the run's total retries count

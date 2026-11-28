@@ -21,8 +21,8 @@
  * @property {{ command: string }|null} approval
  * @property {boolean} running
  * @property {number|null} runStartedAt
- * @property {number} tokensIn
- * @property {number} tokensOut
+ * @property {number} lastPromptTokens - The last model call's prompt size
+ * @property {number} lastCompletionTokens - The last model call's output size
  * @property {number} cost
  * @property {Set<string>} noticeSeen
  * @property {boolean} quitPending
@@ -55,8 +55,10 @@ export function createTuiState(init = {}) {
     approval: null,
     running: false,
     runStartedAt: null,
-    tokensIn: 0,
-    tokensOut: 0,
+    // The last call's counts, not session sums: its prompt is how full the
+    // context is, while a sum re-counts the whole history every turn.
+    lastPromptTokens: 0,
+    lastCompletionTokens: 0,
     cost: 0,
     // Notice texts already shown this session, so a note repeated on a later
     // turn (e.g. the context-window notice) isn't reprinted.
@@ -142,17 +144,28 @@ export function setRunning(state, running, now = Date.now()) {
 }
 
 /**
- * Add a run's token/cost usage to the running session totals.
+ * Apply a run summary: the token counts become the run's last model call
+ * (the current context size), and its cost adds to the session total.
  * @param {TuiState} state
- * @param {{ prompt: number, completion: number, cost: number }} usage
+ * @param {{ usage?: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number } }} result
  */
-export function applyUsage(state, usage) {
-  if (!usage) {
-    return;
+export function applyUsage(state, result) {
+  if (result.lastCall) {
+    state.lastPromptTokens = result.lastCall.prompt || 0;
+    state.lastCompletionTokens = result.lastCall.completion || 0;
   }
-  state.tokensIn += usage.prompt || 0;
-  state.tokensOut += usage.completion || 0;
-  state.cost += usage.cost || 0;
+  if (result.usage) {
+    state.cost += result.usage.cost || 0;
+  }
+}
+
+/**
+ * Forget the context counts, e.g. after /clear empties the conversation.
+ * @param {TuiState} state
+ */
+export function resetContextTokens(state) {
+  state.lastPromptTokens = 0;
+  state.lastCompletionTokens = 0;
 }
 
 /**

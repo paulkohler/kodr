@@ -133,7 +133,7 @@ describe('createJsonReporter', () => {
     assert.equal(parsed[1].event, 'tool.call');
   });
 
-  it('summary emits stoppedReason, filesChanged, and usage', () => {
+  it('summary emits stoppedReason, filesChanged, usage, and lastCall', () => {
     const out = createFakeStream();
     const reporter = createJsonReporter({ out });
     reporter.summary(
@@ -141,6 +141,7 @@ describe('createJsonReporter', () => {
         stoppedReason: 'complete',
         filesChanged: ['a.mjs'],
         usage: { prompt: 1, completion: 2, cost: 0 },
+        lastCall: { prompt: 1, completion: 1 },
         messages: [{ role: 'user', content: 'huge' }],
       }),
     );
@@ -150,6 +151,7 @@ describe('createJsonReporter', () => {
       stoppedReason: 'complete',
       filesChanged: ['a.mjs'],
       usage: { prompt: 1, completion: 2, cost: 0 },
+      lastCall: { prompt: 1, completion: 1 },
     });
   });
 });

@@ -125,8 +125,13 @@ constraints:
     "/provider: print the resolved provider. Print-only (switching provider
     mid-session is out of scope)."
   - >
-    "/context (/tokens): print the context window and the session's token
-    counts. Effect none."
+    "/context (/tokens): print the context window and the last model call's
+    token counts (prompt in / completion out) -- the prompt figure is the
+    conversation's current size, which is what the window bounds. A
+    session-long sum of every call's prompt re-counts the same history each
+    turn (a few turns read 1001550 in), so it says nothing about how full the
+    window is. When the window is set, the prompt figure also shows as a
+    percentage of it. Effect none."
   - "/cost: print accumulated cost (real on OpenRouter; $0 on local). Effect none."
   - >
     "/diff: run `git diff` in the workspace and page the result into scrollback.
@@ -214,7 +219,9 @@ tests:
     - /stop returns effect=cancel-run when running and a no-op notice when idle
     - /model with no argument prints the current model; with an id sets it (when idle)
     - /model is rejected with a notice while a run is active
-    - /context prints the window and current token counts
+    - /context prints the window and the last call's token counts, not a session sum
+    - /context shows the last prompt as a percentage of a known window, and omits it when auto-detected
+    - /clear also resets the last-call token counts, since the conversation is empty
     - /cost prints the accumulated cost
     - /approve toggles approveCommands and reflects the new state in the notice
     - /mouse toggles session.mouse, returns effect=mouse, and explains selection in the notice

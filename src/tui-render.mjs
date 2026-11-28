@@ -193,7 +193,7 @@ function headerLine(state, now) {
       ? `${CYAN}▸ ${state.phase}${RESET}`
       : state.status;
   const queued = state.queued ? `${DIM} (queued)${RESET}` : '';
-  const tokens = `${DIM}${state.tokensIn} in / ${state.tokensOut} out${RESET}`;
+  const tokens = `${DIM}${state.lastPromptTokens} in / ${state.lastCompletionTokens} out${RESET}`;
   const cost = state.cost ? `  ${DIM}$${state.cost.toFixed(4)}${RESET}` : '';
   const elapsed =
     state.running && state.runStartedAt !== null

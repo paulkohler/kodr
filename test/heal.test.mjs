@@ -50,6 +50,41 @@ describe('healing', () => {
     assert.equal(result.healed, false);
   });
 
+  it("returns its last turn's call as lastCall, alongside the summed usage", async () => {
+    let calls = 0;
+    const client = /** @type {import('../src/provider.mjs').Provider} */ (
+      /** @type {any} */ ({
+        async chat() {
+          calls++;
+          return {
+            message: { role: 'assistant', content: `fix ${calls}` },
+            usage: { prompt: 100 * calls, completion: calls },
+          };
+        },
+      })
+    );
+    let verifyCalls = 0;
+    const verifyFn = async () => {
+      verifyCalls++;
+      return { passed: false, output: `failure ${verifyCalls}` };
+    };
+    const tools = /** @type {import('../src/tools/index.mjs').ToolRegistry} */ (
+      /** @type {any} */ ({ definitions: () => [] })
+    );
+    const result = await heal({
+      client,
+      modelId: 'm',
+      messages: [],
+      tools,
+      verifyFn,
+      failure: { passed: false, output: 'failure 0' },
+      maxTurns: 2,
+    });
+
+    assert.deepEqual(result.lastCall, { prompt: 200, completion: 2 });
+    assert.equal(result.usage.prompt, 300);
+  });
+
   it('reports the last observed verification without re-verifying after turns exhaust', async () => {
     const client = /** @type {import('../src/provider.mjs').Provider} */ (
       /** @type {any} */ ({

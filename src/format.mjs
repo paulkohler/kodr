@@ -170,7 +170,7 @@ export function formatHealTurn(turn, max, options) {
 
 /**
  * Format a run summary.
- * @param {{ filesChanged?: string[], verification?: { passed: boolean }, healed?: boolean, retries?: number, commits?: { raw?: object, fix?: object }, usage?: { prompt: number, completion: number, cost: number } }} result
+ * @param {{ filesChanged?: string[], verification?: { passed: boolean }, healed?: boolean, retries?: number, commits?: { raw?: object, fix?: object }, usage?: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number } }} result
  * @param {FormatOptions} [options]
  * @returns {string}
  */
@@ -199,12 +199,17 @@ export function formatSummary(result, options) {
     lines.push(...formatCommitLines(result.commits, s));
   }
 
-  const tokens = result.usage;
-  if (tokens) {
-    const costSuffix = tokens.cost ? ` (${formatCost(tokens.cost)})` : '';
+  // The last call, not the run's sums: summing every call's prompt re-counts
+  // the whole history each turn, so it says nothing about the context's size.
+  const last = result.lastCall;
+  if (last) {
     lines.push(
-      `${s.dim}tokens:${s.reset} ${tokens.prompt} in / ${tokens.completion} out${costSuffix}`,
+      `${s.dim}tokens (last call):${s.reset} ${last.prompt} in / ${last.completion} out`,
     );
+  }
+  const cost = result.usage?.cost;
+  if (cost) {
+    lines.push(`${s.dim}cost:${s.reset} ${formatCost(cost)}`);
   }
 
   return lines.join('\n');

@@ -99,7 +99,7 @@ tests:
     - createTerminalReporter compaction writes the same notice string the inline compaction message produced
     - createJsonReporter emits one NDJSON object per event tagged with event
     - createJsonReporter coalesces consecutive tokens into a single assistant_text line flushed on the next non-token event
-    - createJsonReporter summary emits stoppedReason, filesChanged, and usage
+    - createJsonReporter summary emits stoppedReason, filesChanged, usage, and lastCall
     - the tool loop routes tokens, the completing newline, tool calls, tool results, and the compaction/repaired-arg notices through the reporter
     - heal routes its turn header through the reporter and forwards the reporter into the tool loop
     - compactMessages streams its summary through the reporter

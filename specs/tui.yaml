@@ -170,7 +170,7 @@ tests:
     - pushLine appends a logical line to scrollback
     - addToken accumulates streamed text and flushStream moves it into scrollback as lines
     - setPhase updates the current phase
-    - applyUsage updates tokens and cost from a summary
+    - applyUsage sets tokens to the last call and adds cost from a summary
     - input insert adds a character at the cursor and advances it
     - input backspace removes the character before the cursor
     - input cursor moves clamp at both ends (left/right/home/end)

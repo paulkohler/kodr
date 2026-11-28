@@ -120,6 +120,9 @@ export {
  * @property {number} [toolTurns]
  * @property {string} [stoppedReason]
  * @property {{ prompt: number, completion: number, cost: number }} [usage]
+ * @property {{ prompt: number, completion: number }} [lastCall] - The most
+ *   recent conversation call's own token counts (its prompt is the current
+ *   context size); usage holds the run's sums
  * @property {number} [compactions]
  * @property {number} [retries]
  * @property {Array} [messages]
@@ -597,6 +600,7 @@ export async function run(prompt, options) {
       toolTurns,
       stoppedReason,
       usage: totalUsage,
+      lastCall: loop.lastCall,
       compactions,
       retries: totalRetries,
       // The tool schemas the model actually saw this run, so the saved
@@ -739,6 +743,9 @@ export async function run(prompt, options) {
         totalUsage.prompt += healResult.usage.prompt;
         totalUsage.completion += healResult.usage.completion;
         totalUsage.cost += healResult.usage.cost || 0;
+        if (healResult.lastCall) {
+          result.lastCall = healResult.lastCall;
+        }
         totalRetries += healResult.retries || 0;
         result.retries = totalRetries;
 
@@ -1237,6 +1244,12 @@ async function runManualCompaction(params) {
     toolTurns: 0,
     stoppedReason: 'complete',
     usage: compactResult.usage,
+    lastCall: compactResult.error
+      ? undefined
+      : {
+          prompt: compactResult.usage.prompt,
+          completion: compactResult.usage.completion,
+        },
     compactions: compactResult.error ? 0 : 1,
     messages,
   };

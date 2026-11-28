@@ -78,15 +78,16 @@ describe('createTuiReporter', () => {
     assert.ok(state.scrollback[1].includes('a distinct notice'));
   });
 
-  it('applies summary usage to the header totals', () => {
+  it("applies the summary's last call to the header counts", () => {
     const state = createTuiState();
     const reporter = createTuiReporter(state, () => {});
     reporter.summary({
       stoppedReason: 'complete',
       filesChanged: [],
-      usage: { prompt: 100, completion: 20, cost: 0 },
+      usage: { prompt: 300, completion: 45, cost: 0 },
+      lastCall: { prompt: 100, completion: 20 },
     });
-    assert.equal(state.tokensIn, 100);
-    assert.equal(state.tokensOut, 20);
+    assert.equal(state.lastPromptTokens, 100);
+    assert.equal(state.lastCompletionTokens, 20);
   });
 });

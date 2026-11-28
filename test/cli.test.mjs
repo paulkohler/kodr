@@ -422,6 +422,7 @@ describe('parseArgs', () => {
  * @property {boolean} completed
  * @property {number} toolTurns
  * @property {{ prompt: number, completion: number, cost: number }} usage
+ * @property {{ prompt: number, completion: number }|null} lastCall
  * @property {number} compactions
  * @property {number} retries
  * @property {boolean|null} healed
@@ -484,6 +485,16 @@ describe('summarizeResult', () => {
       filesChanged: [],
     });
     assert.equal(summary.noOpCompletion, true);
+  });
+
+  it('surfaces the last call next to the summed usage, null when none ran', () => {
+    const summary = summarize({
+      stoppedReason: 'complete',
+      usage: { prompt: 300, completion: 45, cost: 0 },
+      lastCall: { prompt: 120, completion: 30 },
+    });
+    assert.deepEqual(summary.lastCall, { prompt: 120, completion: 30 });
+    assert.equal(summarize({ stoppedReason: 'error' }).lastCall, null);
   });
 
   it('surfaces the total retries count', () => {

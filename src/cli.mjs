@@ -748,6 +748,7 @@ export function summarizeResult(result) {
     completed: result.stoppedReason === 'complete',
     toolTurns: result.toolTurns ?? 0,
     usage: result.usage ?? { prompt: 0, completion: 0, cost: 0 },
+    lastCall: result.lastCall ?? null,
     compactions: result.compactions ?? 0,
     retries: result.retries ?? 0,
     healed: result.healed ?? null,

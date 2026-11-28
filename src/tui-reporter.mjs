@@ -81,7 +81,7 @@ export function createTuiReporter(state, requestRender) {
     healTurn: ({ turn, max }) => line(formatHealTurn(turn, max)),
     summary: (result) => {
       line(formatSummary(result));
-      applyUsage(state, result.usage);
+      applyUsage(state, result);
     },
     phase: (name) => {
       flush();

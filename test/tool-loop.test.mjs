@@ -318,6 +318,23 @@ describe('runToolLoop', () => {
     assert.ok(messages.some((m) => m.role === 'tool'));
   });
 
+  it('reports the most recent call as lastCall, alongside the summed usage', async () => {
+    const client = scriptedClient([
+      toolCallTurn('list_files', {}),
+      finalTurn('fixed'),
+    ]);
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages: [],
+      tools: stubTools,
+    });
+
+    // finalTurn's own counts, not the 3 in / 4 out the two calls sum to.
+    assert.deepEqual(loop.lastCall, { prompt: 2, completion: 3 });
+    assert.deepEqual(loop.usage, { prompt: 3, completion: 4, cost: 0 });
+  });
+
   it('accumulates retries across turns', async () => {
     const client = scriptedClient([
       { ...toolCallTurn('list_files', {}), retries: 1 },
@@ -441,6 +458,7 @@ describe('runToolLoop', () => {
     assert.equal(loop.stoppedReason, 'cancelled');
     assert.equal(loop.toolTurns, 0);
     assert.deepEqual(loop.usage, { prompt: 0, completion: 0, cost: 0 });
+    assert.equal(loop.lastCall, undefined, 'no call completed');
   });
 
   it('caps each chat call to the remaining run budget, not the full budget', async () => {

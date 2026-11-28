@@ -277,7 +277,7 @@ export function isCostBudgetExceeded(spentUsd, ceilingUsd) {
  *   this run, so the ceiling bounds the run rather than each loop separately.
  *   A heal or review pass starting near the ceiling stops immediately instead
  *   of getting a fresh allowance.
- * @returns {Promise<{ finalText: string, completed: boolean, stoppedReason: string, toolTurns: number, compactions: number, usage: { prompt: number, completion: number, cost: number }, retries: number }>}
+ * @returns {Promise<{ finalText: string, completed: boolean, stoppedReason: string, toolTurns: number, compactions: number, usage: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number }, retries: number }>}
  *   stoppedReason is "complete", "empty-response", "output-loop", "tool-limit", "budget-exceeded",
  *   "cost-exceeded", "cancelled", or "stuck" (the same tool call failed
  *   identically maxRepeatToolErrors times)
@@ -317,6 +317,10 @@ export async function runToolLoop(params) {
       : null;
 
   const usage = { prompt: 0, completion: 0, cost: 0 };
+  // The most recent call's own counts: its prompt is the conversation's
+  // current size, which usage's running sum can't show.
+  /** @type {{ prompt: number, completion: number } | undefined} */
+  let lastCall;
   let toolTurns = 0;
   // Truncated responses spend the loop budget without buying grounding.
   let responseTurns = 0;
@@ -366,6 +370,7 @@ export async function runToolLoop(params) {
     toolTurns,
     compactions,
     usage,
+    lastCall,
     retries,
   };
 
@@ -444,6 +449,7 @@ export async function runToolLoop(params) {
       usage.prompt += turnUsage.prompt;
       usage.completion += turnUsage.completion;
       usage.cost += turnUsage.cost || 0;
+      lastCall = { prompt: turnUsage.prompt, completion: turnUsage.completion };
       retries += turnRetries || 0;
       // Fall back to an estimate when the provider omits prompt-token usage
       // (e.g. Ollama), so compaction can still trigger instead of letting the
