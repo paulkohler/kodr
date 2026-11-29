@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  contextMeter,
   displayWidth,
   renderFrame,
   renderMarkdown,
@@ -21,6 +22,7 @@ const REVERSE = '\x1b[7m';
 const BOLD = '\x1b[1m';
 const ITALIC = '\x1b[3m';
 const CYAN = '\x1b[36m';
+const YELLOW = '\x1b[33m';
 const ANSI_SGR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
 
 describe('displayWidth', () => {
@@ -91,6 +93,41 @@ describe('renderMarkdown', () => {
     assert.ok(out.includes(CYAN));
     assert.ok(out.includes('bin/'));
     assert.ok(out.includes('•'));
+  });
+});
+
+describe('contextMeter', () => {
+  function meterFor(prompt, contextWindow) {
+    const state = createTuiState();
+    state.lastPromptTokens = prompt;
+    state.contextWindow = contextWindow;
+    return contextMeter(state);
+  }
+
+  it('the header shows the last prompt as a percentage of the context window', () => {
+    const state = createTuiState();
+    state.lastPromptTokens = 12450;
+    state.lastCompletionTokens = 210;
+    state.contextWindow = 32768;
+    const frame = renderFrame(state, { rows: 10, cols: 100 }, 0);
+    assert.match(frame.replace(ANSI_SGR, ''), /12450 in \/ 210 out · 38% ctx/);
+  });
+
+  it('the context meter is dim below 60%, yellow from 60%, and red from the compaction threshold', () => {
+    assert.ok(meterFor(5000, 10000).includes('\x1b[2m50% ctx'));
+    assert.ok(meterFor(6000, 10000).includes(`${YELLOW}60% ctx`));
+    assert.ok(
+      meterFor(7999, 10000).includes(`${YELLOW}80% ctx`),
+      'rounds, but colors by the real share',
+    );
+    assert.ok(meterFor(8000, 10000).includes(`${RED}80% ctx`));
+    assert.ok(meterFor(12000, 10000).includes(`${RED}120% ctx`));
+  });
+
+  it('the context meter is hidden with no window, a zero window, or no call yet', () => {
+    assert.equal(meterFor(5000, null), '');
+    assert.equal(meterFor(5000, 0), '');
+    assert.equal(meterFor(0, 10000), '');
   });
 });
 

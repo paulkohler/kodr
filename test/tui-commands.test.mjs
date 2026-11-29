@@ -303,6 +303,16 @@ describe('dispatchCommand', () => {
     assert.match(text, /25% of window/);
   });
 
+  it('/context falls back to the window the last run resolved when none was set', () => {
+    const state = createTuiState();
+    state.lastPromptTokens = 4096;
+    state.contextWindow = 16384;
+    dispatchCommand('/context', state, makeSession());
+    const text = plain(state).join('\n');
+    assert.match(text, /context window: 16384/);
+    assert.match(text, /25% of window/);
+  });
+
   it('/context omits the window share when the window is auto-detected', () => {
     const state = createTuiState();
     state.lastPromptTokens = 2048;

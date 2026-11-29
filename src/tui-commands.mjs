@@ -316,13 +316,13 @@ function cmdProvider(state, _arg, session) {
 }
 
 function cmdContext(state, _arg, session) {
-  const window = session.contextWindow
-    ? String(session.contextWindow)
-    : 'auto-detected';
+  // A --context-window/session setting, else what the last run resolved.
+  const known = session.contextWindow || state.contextWindow;
+  const window = known ? String(known) : 'auto-detected';
   const tokens = `${state.lastPromptTokens} in / ${state.lastCompletionTokens} out`;
   note(
     state,
-    `context window: ${window} · last call: ${tokens}${windowShare(state.lastPromptTokens, session.contextWindow)}`,
+    `context window: ${window} · last call: ${tokens}${windowShare(state.lastPromptTokens, known)}`,
   );
   return { effect: 'none' };
 }

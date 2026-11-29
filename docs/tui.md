@@ -20,6 +20,9 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Multi-turn by default.** A follow-up continues the _same_ conversation
   (the same mechanism as [continuation](usage.md#continue-a-conversation)) —
   no need to restate context.
+- **Context meter.** The header shows the last call's tokens and how full the
+  context window is (`12450 in / 210 out · 38% ctx`), turning yellow from 60%
+  and red from 80%, where the next turn compacts. `/context` has the detail.
 - **One run at a time.** Type a follow-up while a run is active and it's
   _queued_ (a single slot, shown in the header); it starts automatically when
   the current turn finishes.

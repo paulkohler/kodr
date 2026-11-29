@@ -57,6 +57,17 @@ constraints:
     served whatever was loaded while every run record said model "model".
     The header shows the resolved id once a run reports it.
   - >
+    The header carries a context meter after the token counts: the last
+    call's prompt tokens as a share of the context window (`· 38% ctx`), so
+    how full the conversation is shows without typing /context. The window
+    is the one the last run resolved (result.metadata.contextWindow: the
+    --context-window setting, the size LM Studio loaded, or the default), so
+    it works when the window was auto-detected. Dim below 60%, yellow from
+    60%, red from the compaction threshold (80%), where the next turn will
+    compact. Hidden until a run has reported both numbers, when the window
+    is 0 (compaction off), and after /clear. It updates at the end of each
+    turn, like the token counts.
+  - >
     Rendering is throttled: streamed tokens accumulate and trigger at most one
     full-frame redraw per animation frame (~16ms), never one redraw per token.
   - >
@@ -173,6 +184,10 @@ tests:
     - addToken accumulates streamed text and flushStream moves it into scrollback as lines
     - setPhase updates the current phase
     - applyUsage sets tokens to the last call and adds cost from a summary
+    - applyUsage takes the context window the run resolved, including 0
+    - the header shows the last prompt as a percentage of the context window
+    - the context meter is dim below 60%, yellow from 60%, and red from the compaction threshold
+    - the context meter is hidden with no window, a zero window, or no call yet
     - input insert adds a character at the cursor and advances it
     - input backspace removes the character before the cursor
     - input cursor moves clamp at both ends (left/right/home/end)

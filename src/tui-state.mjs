@@ -23,6 +23,7 @@
  * @property {number|null} runStartedAt
  * @property {number} lastPromptTokens - The last model call's prompt size
  * @property {number} lastCompletionTokens - The last model call's output size
+ * @property {number|null} contextWindow - The window the last run resolved (null before any run; 0 = compaction off)
  * @property {number} cost
  * @property {Set<string>} noticeSeen
  * @property {boolean} quitPending
@@ -62,6 +63,7 @@ export function createTuiState(init = {}) {
     // context is, while a sum re-counts the whole history every turn.
     lastPromptTokens: 0,
     lastCompletionTokens: 0,
+    contextWindow: null,
     cost: 0,
     // Notice texts already shown this session, so a note repeated on a later
     // turn (e.g. the context-window notice) isn't reprinted.
@@ -152,11 +154,16 @@ export function setRunning(state, running, now = Date.now()) {
 
 /**
  * Apply a run summary: the token counts become the run's last model call
- * (the current context size), and its cost adds to the session total.
+ * (the current context size), its resolved context window is kept for the
+ * header meter, and its cost adds to the session total.
  * @param {TuiState} state
- * @param {{ usage?: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number } }} result
+ * @param {{ usage?: { prompt: number, completion: number, cost: number }, lastCall?: { prompt: number, completion: number }, metadata?: { contextWindow?: number } }} result
  */
 export function applyUsage(state, result) {
+  const window = result.metadata?.contextWindow;
+  if (Number.isInteger(window) && window >= 0) {
+    state.contextWindow = window;
+  }
   if (result.lastCall) {
     state.lastPromptTokens = result.lastCall.prompt || 0;
     state.lastCompletionTokens = result.lastCall.completion || 0;

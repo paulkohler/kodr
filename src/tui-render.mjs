@@ -8,6 +8,7 @@
  * the scrollback region because the input line is always drawn last.
  */
 
+import { COMPACTION_THRESHOLD } from './compact.mjs';
 import { matchCommands } from './tui-commands.mjs';
 
 const RESET = '\x1b[0m';
@@ -17,6 +18,7 @@ const NOBOLD = '\x1b[22m';
 const ITALIC = '\x1b[3m';
 const NOITALIC = '\x1b[23m';
 const REVERSE = '\x1b[7m';
+const RED = '\x1b[31m';
 const YELLOW = '\x1b[33m';
 const CYAN = '\x1b[36m';
 const DEFAULT_FG = '\x1b[39m';
@@ -193,13 +195,38 @@ function headerLine(state, now) {
       ? `${CYAN}▸ ${state.phase}${RESET}`
       : state.status;
   const queued = state.queued ? `${DIM} (queued)${RESET}` : '';
-  const tokens = `${DIM}${state.lastPromptTokens} in / ${state.lastCompletionTokens} out${RESET}`;
+  const tokens = `${DIM}${state.lastPromptTokens} in / ${state.lastCompletionTokens} out${RESET}${contextMeter(state)}`;
   const cost = state.cost ? `  ${DIM}$${state.cost.toFixed(4)}${RESET}` : '';
   const elapsed =
     state.running && state.runStartedAt !== null
       ? `  ${DIM}${Math.round((now - state.runStartedAt) / 1000)}s${RESET}`
       : '';
   return `${BOLD}kodr${RESET} ${DIM}${state.model}${RESET}  ${phase}${queued}  ${tokens}${cost}${elapsed}`;
+}
+
+// The meter turns yellow from this share of the window, red from the
+// compaction threshold.
+const METER_WARN_SHARE = 0.6;
+
+/**
+ * " · 38% ctx": the last prompt as a share of the window the last run
+ * resolved, colored by how close the next turn is to compacting. Empty until
+ * both are known, or when the window is 0 (compaction off).
+ * @param {import('./tui-state.mjs').TuiState} state
+ * @returns {string}
+ */
+export function contextMeter(state) {
+  if (!state.contextWindow || !state.lastPromptTokens) {
+    return '';
+  }
+  const share = state.lastPromptTokens / state.contextWindow;
+  let color = DIM;
+  if (share >= COMPACTION_THRESHOLD) {
+    color = RED;
+  } else if (share >= METER_WARN_SHARE) {
+    color = YELLOW;
+  }
+  return ` ${DIM}·${RESET} ${color}${Math.round(share * 100)}% ctx${RESET}`;
 }
 
 // Scrollback is append-only. Cache completed lines without changing render state.

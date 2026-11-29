@@ -139,6 +139,21 @@ describe('tui-state', () => {
     );
   });
 
+  it('applyUsage takes the context window the run resolved, including 0', () => {
+    const state = createTuiState();
+    assert.equal(state.contextWindow, null, 'unknown before any run');
+    applyUsage(state, { metadata: { contextWindow: 32768 } });
+    assert.equal(state.contextWindow, 32768);
+    applyUsage(state, { metadata: { contextWindow: 0 } });
+    assert.equal(state.contextWindow, 0, 'compaction off is kept, not ignored');
+    applyUsage(state, {});
+    assert.equal(
+      state.contextWindow,
+      0,
+      'a summary without one changes nothing',
+    );
+  });
+
   it('applyUsage sets tokens to the last call and adds cost from a summary', () => {
     const state = createTuiState();
     applyUsage(state, {
