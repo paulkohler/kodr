@@ -1,4 +1,8 @@
-/** Filter terminal mouse reports before readline can mistake them for typing. */
+/**
+ * Filter terminal input before readline: pastes, modified keys (kitty CSI-u
+ * and xterm modifyOtherKeys), and mouse reports, none of which readline can
+ * decode safely (specs/tui-multiline-input.yaml, specs/tui.yaml).
+ */
 import { emitKeypressEvents } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
@@ -10,6 +14,250 @@ export const MOUSE_OFF = '\x1b[?1006l\x1b[?1000l';
 // terminal sends the wheel as Up/Down arrow keys (specs/tui.yaml).
 export const ALT_SCROLL_ON = '\x1b[?1007h';
 export const ALT_SCROLL_OFF = '\x1b[?1007l';
+// Bracketed paste: the terminal wraps a paste in ESC[200~ ... ESC[201~.
+export const PASTE_ON = '\x1b[?2004h';
+export const PASTE_OFF = '\x1b[?2004l';
+// Ask for Shift+Enter to be distinguishable from Enter: the kitty keyboard
+// protocol's disambiguate flag, and xterm's modifyOtherKeys level 1. A
+// terminal that supports neither ignores both.
+export const KEYS_ON = '\x1b[>1u\x1b[>4;1m';
+export const KEYS_OFF = '\x1b[<u\x1b[>4;0m';
+
+/** Default cap on one paste's size, in characters. */
+export const DEFAULT_MAX_PASTE_CHARS = 200000;
+
+const PASTE_START = `${ESC}[200~`;
+const PASTE_END = `${ESC}[201~`;
+// What a newline key (Shift/Alt+Enter) becomes for readline: Alt+Enter, which
+// readline decodes as { name: 'return', meta: true }.
+export const NEWLINE_KEY = `${ESC}\r`;
+// Modifier bits (the reported value minus one); lock keys are ignored.
+const MOD_SHIFT = 1;
+const MOD_ALT = 2;
+const MOD_CTRL = 4;
+const MOD_OTHER = 8 | 16 | 32; // super, hyper, meta: no legacy equivalent
+
+/**
+ * Paste-size cap: option, then KODR_MAX_PASTE_CHARS, then the default.
+ * @param {number} [option]
+ * @returns {number}
+ */
+export function maxPasteChars(option) {
+  if (Number.isInteger(option) && option > 0) {
+    return option;
+  }
+  const fromEnv = Number.parseInt(process.env.KODR_MAX_PASTE_CHARS, 10);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) {
+    return fromEnv;
+  }
+  return DEFAULT_MAX_PASTE_CHARS;
+}
+
+/**
+ * Normalise pasted text: CRLF and CR become LF; control characters other
+ * than newline and tab are dropped.
+ * @param {string} text
+ * @returns {string}
+ */
+export function cleanPaste(text) {
+  return (
+    text
+      .replace(/\r\n?/g, '\n')
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: dropping control characters is the point
+      .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+  );
+}
+
+/**
+ * Legacy bytes for a modified key reported as (codepoint, modifiers), or ''
+ * to drop it. Shift/Alt+Enter become NEWLINE_KEY.
+ * @param {number} code
+ * @param {number} reported - The modifier field (1 + bitmask), 1 when absent
+ * @returns {string}
+ */
+export function legacyKey(code, reported) {
+  const mods = (reported - 1) & 0x3f;
+  if (mods & MOD_OTHER) {
+    return '';
+  }
+  if (code === 13) {
+    return enterKey(mods);
+  }
+  if (code === 27 || code === 9 || code === 127) {
+    return withAlt(String.fromCharCode(code), mods);
+  }
+  if (code < 32 || (code >= 0xe000 && code <= 0xf8ff) || code > 0x10ffff) {
+    return '';
+  }
+  return withAlt(printableKey(code, mods), mods);
+}
+
+function enterKey(mods) {
+  if (mods & (MOD_SHIFT | MOD_ALT)) {
+    return NEWLINE_KEY;
+  }
+  return '\r';
+}
+
+function printableKey(code, mods) {
+  const ch = String.fromCodePoint(code);
+  if (mods & MOD_CTRL) {
+    return ctrlChar(ch);
+  }
+  if (mods & MOD_SHIFT) {
+    return ch.toUpperCase();
+  }
+  return ch;
+}
+
+function ctrlChar(ch) {
+  const upper = ch.toUpperCase().charCodeAt(0);
+  if (upper >= 64 && upper <= 95) {
+    return String.fromCharCode(upper & 0x1f);
+  }
+  if (ch === ' ') {
+    return '\x00';
+  }
+  return '';
+}
+
+function withAlt(text, mods) {
+  if (text && mods & MOD_ALT) {
+    return `${ESC}${text}`;
+  }
+  return text;
+}
+
+// After the ESC: [<code>(:alts)(;<mods>(:event))u -- kitty;
+// [27;<mods>;<code>~ -- modifyOtherKeys. Anything else passes untouched.
+const KITTY_KEY = /^\[(\d+)(?::[\d:]*)?(?:;(\d+)(?::\d+)?)?u$/;
+const OTHER_KEYS = /^\[27;(\d+);(\d+)~$/;
+
+/**
+ * Translate one complete CSI sequence: a modified key to its legacy bytes,
+ * anything else unchanged.
+ * @param {string} seq
+ * @returns {string}
+ */
+function translateCsi(seq) {
+  const kitty = KITTY_KEY.exec(seq.slice(1));
+  if (kitty) {
+    return legacyKey(Number(kitty[1]), Number(kitty[2] || 1));
+  }
+  const other = OTHER_KEYS.exec(seq.slice(1));
+  if (other) {
+    return legacyKey(Number(other[2]), Number(other[1]));
+  }
+  return seq;
+}
+
+/**
+ * Stateful, chunk-independent key decoder ahead of the mouse decoder. Pastes
+ * go to onPaste whole; modified keys are translated; everything else passes
+ * to onText unchanged. flush() expires an incomplete escape (never a paste).
+ * @param {(text: string) => void} onText
+ * @param {(paste: { text: string } | { tooLarge: number }) => void} onPaste
+ * @param {number} maxPaste
+ * @param {number} [maxSequence] - Longer escape sequences are dropped
+ */
+export function createKeyDecoder(onText, onPaste, maxPaste, maxSequence = 128) {
+  let pending = '';
+  let oversized = false;
+  let paste = null; // { text, size, tail } while inside a paste
+
+  function pasteChar(ch) {
+    paste.size += 1;
+    paste.tail = (paste.tail + ch).slice(-PASTE_END.length);
+    if (paste.size <= maxPaste + PASTE_END.length) {
+      paste.text += ch;
+    }
+    if (paste.tail !== PASTE_END) {
+      return;
+    }
+    const size = paste.size - PASTE_END.length;
+    const text = paste.text.slice(0, -PASTE_END.length);
+    paste = null;
+    if (size > maxPaste) {
+      onPaste({ tooLarge: size });
+    } else {
+      onPaste({ text: cleanPaste(text) });
+    }
+  }
+
+  function character(ch) {
+    if (paste) {
+      pasteChar(ch);
+    } else if (ch === ESC) {
+      flush();
+      pending = ESC;
+    } else if (pending === ESC && ch === '[') {
+      pending += ch;
+    } else if (pending.startsWith(`${ESC}[`)) {
+      csiChar(ch);
+    } else {
+      const text = pending + ch;
+      pending = '';
+      onText(text);
+    }
+  }
+
+  function csiChar(ch) {
+    pending += ch;
+    const code = ch.charCodeAt(0);
+    if (code < 0x20) {
+      // A control character can't be inside a CSI: give up on it, keeping
+      // the control key itself.
+      let text = pending;
+      if (oversized) {
+        text = ch;
+      }
+      pending = '';
+      oversized = false;
+      onText(text);
+      return;
+    }
+    if (code < 0x40 || code > 0x7e) {
+      // Parameter or intermediate byte; a runaway sequence stops buffering.
+      if (pending.length > maxSequence) {
+        oversized = true;
+        pending = `${ESC}[`;
+      }
+      return;
+    }
+    const seq = pending;
+    pending = '';
+    if (oversized) {
+      oversized = false;
+      return;
+    }
+    if (seq === PASTE_START) {
+      paste = { text: '', size: 0, tail: '' };
+      return;
+    }
+    const out = translateCsi(seq);
+    if (out) {
+      onText(out);
+    }
+  }
+
+  function flush() {
+    if (pending && !oversized) {
+      onText(pending);
+    }
+    pending = '';
+    oversized = false;
+  }
+
+  return {
+    write(text) {
+      for (const ch of text) {
+        character(ch);
+      }
+    },
+    flush,
+    hasPending: () => pending !== '',
+  };
+}
 
 /** Positive wheel deltas move down; all other mouse events are consumed. */
 function wheel(button, onWheel) {
@@ -100,14 +348,17 @@ export function createMouseDecoder(onText, onWheel, maxLength = 128) {
   };
 }
 
-/** Wire the decoder to an input stream; return an idempotent cleanup function. */
+/**
+ * Wire the decoders to an input stream; return an idempotent cleanup
+ * function. options.onPaste receives each bracketed paste.
+ */
 export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
   const keys = new PassThrough();
   const unicode = new StringDecoder('utf8');
   const timeoutMs = options.mouseEscapeTimeoutMs ?? 500;
   let timer;
   let closed = false;
-  const decoder = createMouseDecoder(
+  const mouse = createMouseDecoder(
     (text) => {
       if (!closed) {
         keys.write(text);
@@ -120,6 +371,20 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
     },
     options.maxMouseSequenceLength ?? 128,
   );
+  const decoder = createKeyDecoder(
+    (text) => mouse.write(text),
+    (paste) => {
+      if (!closed && options.onPaste) {
+        options.onPaste(paste);
+      }
+    },
+    maxPasteChars(options.maxPasteChars),
+    options.maxMouseSequenceLength ?? 128,
+  );
+  function expire() {
+    decoder.flush();
+    mouse.flush();
+  }
   emitKeypressEvents(keys);
   keys.on('keypress', onKey);
 
@@ -133,8 +398,8 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
       text = unicode.write(chunk);
     }
     decoder.write(text);
-    if (!closed && decoder.hasPending()) {
-      timer = setTimeout(decoder.flush, timeoutMs);
+    if (!closed && (decoder.hasPending() || mouse.hasPending())) {
+      timer = setTimeout(expire, timeoutMs);
     }
   }
 

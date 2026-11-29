@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
-import { attachTuiInput, createMouseDecoder } from '../src/tui-input.mjs';
+import {
+  attachTuiInput,
+  cleanPaste,
+  createKeyDecoder,
+  createMouseDecoder,
+  DEFAULT_MAX_PASTE_CHARS,
+  legacyKey,
+  maxPasteChars,
+  NEWLINE_KEY,
+} from '../src/tui-input.mjs';
 
 function capture(maxLength) {
   const text = [];
@@ -91,5 +100,121 @@ describe('TUI mouse input', () => {
     stdin.write('1;1My');
     assert.deepEqual(keys, ['猫', 'x']);
     assert.deepEqual(wheels, []);
+  });
+});
+
+function keyCapture(maxPaste = 1000) {
+  const text = [];
+  const pastes = [];
+  const decoder = createKeyDecoder(
+    (value) => text.push(value),
+    (paste) => pastes.push(paste),
+    maxPaste,
+  );
+  return { decoder, pastes, text: () => text.join('') };
+}
+
+describe('TUI paste and modified-key input', () => {
+  it('the input filter delivers a bracketed paste as one paste, not keypresses', () => {
+    const stdin = new PassThrough();
+    const keys = [];
+    const pastes = [];
+    const detach = attachTuiInput(
+      stdin,
+      (text, key) => keys.push(key.name || text),
+      () => {},
+      { onPaste: (paste) => pastes.push(paste) },
+    );
+    stdin.write('a\x1b[200~line one\r\n\tline two\x1b[201~b');
+    detach();
+    assert.deepEqual(pastes, [{ text: 'line one\n\tline two' }]);
+    assert.deepEqual(keys, ['a', 'b'], 'no return or tab key from the paste');
+  });
+
+  it('a paste split across input chunks, including inside its markers, arrives whole', () => {
+    const input = 'x\x1b[200~one\ntwo\x1b[201~y';
+    for (let split = 0; split <= input.length; split += 1) {
+      const io = keyCapture();
+      io.decoder.write(input.slice(0, split));
+      io.decoder.write(input.slice(split));
+      assert.deepEqual(io.pastes, [{ text: 'one\ntwo' }], `split at ${split}`);
+      assert.equal(io.text(), 'xy');
+    }
+  });
+
+  it('a paste normalises CRLF and CR to LF and drops control characters other than tab and newline', () => {
+    assert.equal(cleanPaste('a\r\nb\rc\nd'), 'a\nb\nc\nd');
+    assert.equal(cleanPaste('tab\there\x1b[31m\x07\x00\x7f'), 'tab\there[31m');
+  });
+
+  it('a paste over maxPasteChars is discarded with its size reported, and stops buffering', () => {
+    const io = keyCapture(10);
+    io.decoder.write(`\x1b[200~${'x'.repeat(5000)}`);
+    io.decoder.write('\x1b[201~after');
+    assert.deepEqual(io.pastes, [{ tooLarge: 5000 }]);
+    assert.equal(io.text(), 'after', 'typing resumes after the end marker');
+  });
+
+  it('kitty Shift+Enter and modifyOtherKeys Shift+Enter arrive as one newline key, with nothing typed', () => {
+    const io = keyCapture();
+    io.decoder.write('a\x1b[13;2ub\x1b[27;2;13~c');
+    assert.equal(io.text(), `a${NEWLINE_KEY}b${NEWLINE_KEY}c`);
+
+    const stdin = new PassThrough();
+    const keys = [];
+    const detach = attachTuiInput(
+      stdin,
+      (_text, key) => keys.push(key),
+      () => {},
+    );
+    stdin.write('\x1b[13;2u\x1b[27;2;13~');
+    detach();
+    assert.equal(keys.length, 2);
+    for (const key of keys) {
+      assert.equal(key.name, 'return');
+      assert.equal(key.meta, true);
+    }
+  });
+
+  it('CSI-u Ctrl+C, Ctrl+P, and Escape are translated to their legacy bytes', () => {
+    const io = keyCapture();
+    io.decoder.write('\x1b[99;5u\x1b[112;5u\x1b[27u\x1b[97;3u\x1b[13u\x1b[97u');
+    assert.equal(io.text(), '\x03\x10\x1b\x1ba\ra');
+    assert.equal(legacyKey(9, 1), '\t');
+    assert.equal(legacyKey(127, 1), '\x7f');
+  });
+
+  it('an unknown CSI-u key is dropped rather than typed', () => {
+    const io = keyCapture();
+    // A kitty private-use key (keypad), a super-modified key, and a control
+    // codepoint: none has a legacy equivalent.
+    io.decoder.write('a\x1b[57399u\x1b[97;9u\x1b[5;5ub');
+    assert.equal(io.text(), 'ab');
+  });
+
+  it('maxPasteChars takes the option, then KODR_MAX_PASTE_CHARS, then the default', (t) => {
+    const saved = process.env.KODR_MAX_PASTE_CHARS;
+    t.after(() => {
+      if (saved === undefined) {
+        delete process.env.KODR_MAX_PASTE_CHARS;
+      } else {
+        process.env.KODR_MAX_PASTE_CHARS = saved;
+      }
+    });
+    delete process.env.KODR_MAX_PASTE_CHARS;
+    assert.equal(maxPasteChars(undefined), DEFAULT_MAX_PASTE_CHARS);
+    process.env.KODR_MAX_PASTE_CHARS = '500';
+    assert.equal(maxPasteChars(undefined), 500);
+    assert.equal(maxPasteChars(50), 50);
+  });
+
+  it('other escape sequences pass through untouched, and a runaway one is dropped', () => {
+    const io = keyCapture();
+    io.decoder.write('\x1b[A\x1b[1;5H\x1b[<64;1;1M');
+    assert.equal(io.text(), '\x1b[A\x1b[1;5H\x1b[<64;1;1M');
+
+    const runaway = keyCapture();
+    runaway.decoder.write(`\x1b[${'1;'.repeat(500)}uok`);
+    assert.equal(runaway.text(), 'ok');
   });
 });

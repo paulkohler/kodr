@@ -15,6 +15,7 @@ import {
   historyNext,
   historyPrev,
   insertChar,
+  insertText,
   moveCursor,
   noteOnce,
   pushLine,
@@ -71,6 +72,44 @@ describe('tui-state', () => {
     assert.equal(state.running, false);
     assert.equal(state.runStartedAt, null);
     assert.equal(state.status, 'idle');
+  });
+
+  it('insertText inserts multi-line text at the cursor and leaves the cursor after it', () => {
+    const state = createTuiState();
+    setInput(state, 'ab');
+    moveCursor(state, -1);
+    insertText(state, 'one\ntwo');
+    assert.equal(state.input, 'aone\ntwob');
+    assert.equal(state.cursor, 'aone\ntwo'.length);
+  });
+
+  it('backspace at the start of a line joins it to the line before', () => {
+    const state = createTuiState();
+    setInput(state, 'one\ntwo');
+    state.cursor = 4; // start of "two"
+    backspace(state);
+    assert.equal(state.input, 'onetwo');
+    assert.equal(state.cursor, 3);
+  });
+
+  it('Home/End move to the start/end of the current line, not the whole input', () => {
+    const state = createTuiState();
+    setInput(state, 'one\ntwo\nthree');
+    state.cursor = 5; // inside "two"
+    cursorHome(state);
+    assert.equal(state.cursor, 4);
+    cursorEnd(state);
+    assert.equal(state.cursor, 7);
+    state.cursor = 1;
+    cursorHome(state);
+    assert.equal(state.cursor, 0, 'first line starts at 0');
+    state.cursor = 10;
+    cursorEnd(state);
+    assert.equal(
+      state.cursor,
+      'one\ntwo\nthree'.length,
+      'last line ends at the end',
+    );
   });
 
   it('Ctrl+P recalls the newest entry and saves the current input as a draft', () => {

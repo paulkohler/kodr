@@ -45,7 +45,8 @@ constraints:
     listeners, and settle any pending command approval as denied.
   - >
     Layout, top to bottom: a one-line status header (model, phase, tokens,
-    cost, elapsed, status), a scrollback pane, a separator, the input line,
+    cost, elapsed, status), a scrollback pane, a separator, the input area
+    (one row, growing with multi-line input; specs/tui-multiline-input.yaml),
     and a hint area -- one line, growing to a few while slash-command
     suggestions overflow it (specs/tui-slash-commands.yaml). Scrollback is stored as logical (unwrapped) lines and
     wrapped to the current width at render time; ANSI escapes are treated as

@@ -5,6 +5,7 @@ import {
   COMMANDS,
   completeCommand,
   dispatchCommand,
+  echoPrompt,
   matchCommands,
   parseCommand,
 } from '../src/tui-commands.mjs';
@@ -416,5 +417,17 @@ describe('dispatchCommand', () => {
       dispatchCommand('/exit', createTuiState(), makeSession()).effect,
       'quit',
     );
+  });
+});
+
+describe('echoPrompt', () => {
+  it('echoes every line of a multi-line submission, the rest indented under the caret', () => {
+    const state = createTuiState();
+    echoPrompt(state, 'fix this:\nTypeError: x is undefined\n  at app.mjs:3');
+    assert.deepEqual(plain(state), [
+      '› fix this:',
+      '  TypeError: x is undefined',
+      '    at app.mjs:3',
+    ]);
   });
 });

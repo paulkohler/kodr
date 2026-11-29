@@ -1,0 +1,152 @@
+name: tui-multiline-input
+status: implemented
+
+description: >
+  The TUI's input line (specs/tui.yaml) is single-line, and every newline in a
+  paste counts as Enter. Pasting a 10-line stack trace while idle starts a run
+  on line 1 alone, then lines 2-10 each overwrite the single follow-up slot,
+  so line 10 runs next and lines 2-9 are lost. Pasting an error, a diff, or a
+  snippet is one of the most common things to do in a coding TUI.
+
+  This makes the input line a multi-line input area. A paste arrives whole,
+  newlines and all, through bracketed paste mode. Shift+Enter inserts a
+  newline you type yourself, and Enter still sends.
+
+  Shift+Enter is the awkward part. In a terminal's default (legacy) key
+  encoding, Shift+Enter sends the same byte as Enter (`\r`), so the TUI
+  can't tell them apart unless it asks the terminal for a richer encoding.
+  It asks for two, since terminals differ in which they support: the kitty
+  keyboard protocol (kitty, Ghostty, WezTerm, foot, iTerm2 3.5+, recent
+  Alacritty) and xterm's modifyOtherKeys (xterm, and others). Where neither
+  is supported -- notably macOS Terminal.app -- Shift+Enter is
+  indistinguishable from Enter and sends; Alt/Option+Enter and Ctrl+J are
+  the fallbacks, and the docs say so. Which terminals actually deliver
+  Shift+Enter is to be checked by hand; the list above is what each
+  terminal documents, not something the unit tests can prove.
+
+inputs:
+  maxInputRows:
+    type: number
+    required: false
+    description: >
+      Rows the input area may grow to before it scrolls within itself.
+      options.maxInputRows; default 8.
+  maxPasteChars:
+    type: number
+    required: false
+    description: >
+      Largest paste accepted. options.maxPasteChars or KODR_MAX_PASTE_CHARS;
+      default 200,000 characters.
+
+constraints:
+  - >
+    On entry the TUI turns on bracketed paste (`ESC[?2004h`), the kitty
+    keyboard protocol's disambiguate flag (`ESC[>1u`), and modifyOtherKeys
+    level 1 (`ESC[>4;1m`). Every cleanup path -- quit, fatal error, SIGTERM --
+    turns them off again (`ESC[?2004l`, `ESC[<u`, `ESC[>4;0m`), alongside
+    the mouse modes it already resets, so a crash never leaves the user's
+    shell receiving paste markers or CSI-u keys.
+  - >
+    A paste is decoded before readline, in the same input filter that
+    handles mouse reports (src/tui-input.mjs): everything between
+    `ESC[200~` and `ESC[201~` is collected raw, even across input chunks,
+    and delivered as one paste. Readline never sees it, so a pasted `\t`
+    can't trigger Tab completion and a pasted escape sequence can't scroll
+    or edit. `\r\n` and lone `\r` become `\n`. Other control characters,
+    except `\n` and `\t`, are dropped.
+  - >
+    A paste is inserted at the cursor as text, newlines included; it never
+    sends. Tabs are kept and drawn as spaces.
+  - >
+    A paste over maxPasteChars is discarded whole, with a notice in
+    scrollback giving its size and the limit. Cutting it short would send
+    something other than what was copied without saying so. The filter
+    stops buffering once a paste passes the limit and swallows the rest up
+    to the end marker, so a runaway paste can't grow memory without bound.
+  - >
+    A paste while an approval prompt is showing is discarded, never
+    inserted or read as an answer: a pasted "y" must not approve a command.
+  - >
+    Shift+Enter inserts a newline at the cursor. Accepted encodings: kitty
+    `ESC[13;2u`, modifyOtherKeys `ESC[27;2;13~`, and as fallbacks
+    Alt/Option+Enter (`ESC` `\r`, which some editors' terminals are set up
+    to send for Shift+Enter) and Ctrl+J (`\n`). Plain Enter (`\r`) sends.
+    The modified-key forms are translated in the input filter before
+    readline, which otherwise splits `ESC[27;2;13~` and types `13~` into
+    the input.
+  - >
+    With the kitty protocol on, the terminal sends some keys as CSI-u
+    sequences readline doesn't know (Ctrl+C arrives as `ESC[99;5u`, Escape
+    as `ESC[27u`). The input filter translates every CSI-u key back to its
+    legacy bytes (Ctrl+letter to its control character, Alt to an `ESC`
+    prefix, Escape to `ESC`) before readline sees it, so Ctrl+C, Ctrl+P/N,
+    Escape, and the rest behave exactly as without the protocol. A CSI-u key
+    with no legacy equivalent is dropped, never typed into the input.
+  - >
+    The input area shows the input wrapped to the terminal width: `› ` on
+    the first row, two spaces on the rest. It grows with the text up to
+    maxInputRows, taking rows from the output pane the way the slash-command
+    suggestions do, and never squeezes the output pane below one row. Past
+    maxInputRows it scrolls to keep the cursor in view, with a dim marker
+    for the lines hidden above or below. After sending, it shrinks back to
+    one row.
+  - >
+    Editing across lines: Left/Right move through the newlines, Backspace
+    at the start of a line joins it to the line before, and Home/End go to
+    the start/end of the current line. Up/Down stay as output scrolling
+    (the wheel arrives as Up/Down; see specs/tui-prompt-history.yaml), so
+    there is no vertical cursor movement inside the input in this version.
+  - >
+    Sending: the text is trimmed as now and sent with its newlines. The
+    scrollback echo prints every line, the first after `› ` and the rest
+    indented to match. A multi-line follow-up typed during a run queues
+    whole. Prompt history stores a multi-line submission as one entry, and
+    Ctrl+P recalls it whole.
+  - >
+    Slash commands: suggestions and Tab completion apply only while the
+    input is one line. A built-in command is recognised from the first word
+    as now; for a `/<skill-name>` the rest of the text, newlines included,
+    is its argument.
+  - >
+    The hint row mentions the newline key: `enter: send · shift+enter:
+    newline · ctrl-p: history · pgup: scroll · /help`. That drops
+    `ctrl-c: quit` to stay within 80 columns; the first Ctrl-C already says
+    to press it again.
+  - >
+    Out of scope for this version: collapsing a large paste into a
+    `[pasted N lines]` placeholder, vertical cursor movement, and
+    Ctrl+A/E/U/K/W editing keys.
+
+tests:
+  unit:
+    - the input filter delivers a bracketed paste as one paste, not keypresses
+    - a paste split across input chunks, including inside its markers, arrives whole
+    - a paste normalises CRLF and CR to LF and drops control characters other than tab and newline
+    - a paste over maxPasteChars is discarded with its size reported, and stops buffering
+    - kitty Shift+Enter and modifyOtherKeys Shift+Enter arrive as one newline key, with nothing typed
+    - CSI-u Ctrl+C, Ctrl+P, and Escape are translated to their legacy bytes
+    - an unknown CSI-u key is dropped rather than typed
+    - insertText inserts multi-line text at the cursor and leaves the cursor after it
+    - backspace at the start of a line joins it to the line before
+    - Home/End move to the start/end of the current line, not the whole input
+    - the input area grows with the text up to maxInputRows and never squeezes the output pane below one row
+    - past maxInputRows the input area follows the cursor and marks hidden lines
+    - a paste inserts without sending, and Enter then sends the whole text
+    - Shift+Enter, Alt+Enter, and Ctrl+J insert a newline; Enter sends
+    - a paste or Shift+Enter during an approval prompt changes nothing and answers nothing
+    - a multi-line submission echoes every line and is stored in prompt history as one entry
+    - slash suggestions are hidden once the input has more than one line
+    - paste, keyboard-protocol, and modifyOtherKeys modes are enabled at entry and disabled on quit and fatal cleanup
+    - the hint row mentions shift+enter
+    - other escape sequences pass through untouched, and a runaway one is dropped
+    - maxPasteChars takes the option, then KODR_MAX_PASTE_CHARS, then the default
+    - layoutInput wraps long lines and keeps a column for the caret
+    - tabs in the input are drawn as spaces
+
+deliverables:
+  - paste, CSI-u, and modifyOtherKeys decoding in src/tui-input.mjs
+  - multi-line editing helpers in src/tui-state.mjs (insertText, line-aware Home/End/Backspace)
+  - multi-line input area rendering in src/tui-render.mjs
+  - mode setup/teardown and newline/paste handling in src/tui.mjs
+  - tests in test/tui-input.test.mjs, test/tui-state.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md, including which terminals send Shift+Enter and the fallbacks

@@ -29,6 +29,7 @@
  * @property {boolean} quitPending
  * @property {string[]} skills - Workspace skill names, for /help and autocomplete
  * @property {number} maxSuggestionRows - Rows the slash-command suggestions may wrap onto
+ * @property {number} maxInputRows - Rows the input area may grow to before it scrolls
  * @property {string[]} history - Submitted lines, oldest first, for Ctrl+P/N recall
  * @property {number|null} historyIndex - The recalled entry, or null while editing the draft
  * @property {string} historyDraft - The input as it was before the first Ctrl+P
@@ -37,8 +38,11 @@
 /** Default cap on the rows slash-command suggestions may wrap onto. */
 export const DEFAULT_MAX_SUGGESTION_ROWS = 6;
 
+/** Default rows the multi-line input area may grow to. */
+export const DEFAULT_MAX_INPUT_ROWS = 8;
+
 /**
- * @param {{ model?: string, maxSuggestionRows?: number }} [init]
+ * @param {{ model?: string, maxSuggestionRows?: number, maxInputRows?: number }} [init]
  * @returns {TuiState} A fresh TUI state.
  */
 export function createTuiState(init = {}) {
@@ -74,6 +78,7 @@ export function createTuiState(init = {}) {
     // (specs/tui-slash-commands.yaml); suggested after the built-ins.
     skills: [],
     maxSuggestionRows: init.maxSuggestionRows || DEFAULT_MAX_SUGGESTION_ROWS,
+    maxInputRows: init.maxInputRows || DEFAULT_MAX_INPUT_ROWS,
     // Prompt history recall (specs/tui-prompt-history.yaml).
     history: [],
     historyIndex: null,
@@ -194,7 +199,18 @@ export function insertChar(state, ch) {
 }
 
 /**
- * Delete the character before the cursor (Backspace).
+ * Insert text (a paste, or a newline) at the cursor, leaving the cursor
+ * after it.
+ * @param {TuiState} state
+ * @param {string} text
+ */
+export function insertText(state, text) {
+  insertChar(state, text);
+}
+
+/**
+ * Delete the character before the cursor (Backspace). At the start of a line
+ * that character is the newline, so the line joins the one before.
  * @param {TuiState} state
  */
 export function backspace(state) {
@@ -216,19 +232,24 @@ export function moveCursor(state, delta) {
 }
 
 /**
- * Move the cursor to the start of the input.
+ * Move the cursor to the start of the current line.
  * @param {TuiState} state
  */
 export function cursorHome(state) {
-  state.cursor = 0;
+  state.cursor = state.input.lastIndexOf('\n', state.cursor - 1) + 1;
 }
 
 /**
- * Move the cursor to the end of the input.
+ * Move the cursor to the end of the current line.
  * @param {TuiState} state
  */
 export function cursorEnd(state) {
-  state.cursor = state.input.length;
+  const newline = state.input.indexOf('\n', state.cursor);
+  if (newline === -1) {
+    state.cursor = state.input.length;
+  } else {
+    state.cursor = newline;
+  }
 }
 
 /**

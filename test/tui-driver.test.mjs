@@ -22,11 +22,15 @@ import { runTui } from '../src/tui.mjs';
 import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
+  KEYS_OFF,
+  KEYS_ON,
   MOUSE_OFF,
   MOUSE_ON,
+  PASTE_OFF,
+  PASTE_ON,
 } from '../src/tui-input.mjs';
 
-const TEARDOWN = `${MOUSE_OFF}${ALT_SCROLL_OFF}\x1b[?25h\x1b[r\x1b[?1049l`;
+const TEARDOWN = `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`;
 
 /**
  * A fake stdin/stdout pair: write keystrokes to `stdin`, read rendered text via
@@ -168,9 +172,36 @@ describe('tui driver (in-process)', () => {
     });
     await waitFor(() => io.raw().includes(ALT_SCROLL_ON));
     assert.ok(!io.raw().includes(MOUSE_ON), 'no mouse reporting by default');
+    assert.ok(io.raw().includes(PASTE_ON), 'bracketed paste on');
+    assert.ok(io.raw().includes(KEYS_ON), 'kitty keys and modifyOtherKeys on');
+    // Inside the alternate screen: kitty keeps a flag stack per screen.
+    assert.ok(io.raw().indexOf(KEYS_ON) > io.raw().indexOf('\x1b[?1049h'));
     io.stdin.write('\x03\x03');
     await done;
     assert.ok(io.raw().endsWith(TEARDOWN));
+  });
+
+  it('Shift+Enter, Alt+Enter, and Ctrl+J insert a newline; Enter sends', async () => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    await waitFor(() => io.frame().includes('enter: send'));
+    // kitty Shift+Enter, modifyOtherKeys Shift+Enter, Alt+Enter, Ctrl+J.
+    io.stdin.write('/cost a\x1b[13;2ub\x1b[27;2;13~c\x1b\rd\ne');
+    await waitFor(() => io.frame().includes('› /cost a'));
+    const frame = io.frame();
+    for (const row of ['› /cost a', '  b', '  c', '  d']) {
+      assert.ok(frame.includes(row), `shows ${row}`);
+    }
+    assert.ok(!frame.includes('13~'), 'no escape debris typed');
+    io.stdin.write('\r'); // Enter sends: /cost runs, echoing every line
+    await waitFor(() => io.frame().includes('cost: $'));
+    assert.match(io.frame(), /› \/cost a {2}b {2}c {2}d {2}e/);
+    io.stdin.write('\x03\x03');
+    await done;
   });
 
   it('Up/Down arrows scroll the output pane without modifying the prompt', async () => {
@@ -401,6 +432,79 @@ describe('tui driver (in-process)', () => {
       await rm(cwd, { recursive: true, force: true });
     }
   });
+  it('a paste inserts without sending, and Enter then sends the whole text, recorded as one history entry', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-paste-'));
+    /** @type {any[]} */
+    const bodies = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"data":[{"id":"stub-loaded"}]}');
+        return;
+      }
+      if (req.url !== '/v1/chat/completions') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c;
+      });
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        provider: 'lmstudio',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('enter: send'));
+      io.stdin.write(
+        'explain:\x1b[200~TypeError: boom\r\n  at app.mjs:3\x1b[201~',
+      );
+      await waitFor(() => io.frame().includes('    at app.mjs:3'));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.equal(bodies.length, 0, 'the paste did not send');
+
+      io.stdin.write('\r');
+      await waitFor(() => io.text().includes('all done'), 5000);
+      const sent = bodies[0].messages.at(-1).content;
+      assert.match(sent, /explain:TypeError: boom\n {2}at app\.mjs:3/);
+      assert.match(io.frame(), /› explain:TypeError: boom/);
+
+      const historyFile = join(cwd, '.kodr', 'prompt-history.json');
+      const entries = () =>
+        JSON.parse(readFileSync(historyFile, 'utf8')).entries.map(
+          (entry) => entry.text,
+        );
+      await waitFor(() => io.frame().includes('idle'));
+      assert.deepEqual(entries(), ['explain:TypeError: boom\n  at app.mjs:3']);
+      io.stdin.write('/quit\r');
+      await done;
+      // Let the /quit entry's save land before the directory is removed.
+      await waitFor(() => entries().length === 2);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('Ctrl+P/N are ignored while an approval prompt is showing', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-history-approval-'));
     let calls = 0;
@@ -449,11 +553,19 @@ describe('tui driver (in-process)', () => {
       });
       await waitFor(() => io.frame().includes('run command:'), 5000);
       io.stdin.write('\x10\x10\x0e'); // Ctrl+P, Ctrl+P, Ctrl+N
+      // A pasted "y" and a Shift+Enter neither answer nor edit anything.
+      io.stdin.write('\x1b[200~y\x1b[201~\x1b[13;2u');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.ok(io.frame().includes('run command:'), 'still waiting');
       io.stdin.write('n'); // deny; the recalled line must not have landed
       await waitFor(() => io.text().includes('all done'), 5000);
       await waitFor(() => !io.frame().includes('run command:'));
       // The input line (just above the hint) is still empty.
       assert.match(io.frame(), /─›\s+enter: send/, 'input line untouched');
+      assert.ok(
+        io.text().includes('not approved'),
+        'the paste did not approve',
+      );
       io.stdin.write('/quit\r');
       await done;
     } finally {

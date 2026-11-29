@@ -144,15 +144,21 @@ export function renderFrame(state, size, now = Date.now()) {
   const lines = new Array(rows).fill('');
   lines[0] = truncateAnsi(headerLine(state, now), cols);
 
-  // Header, separator, input, and at least one scrollback row are fixed; the
-  // hint area may take the rest, up to the suggestion cap.
+  // Header, separator, one input row, and at least one scrollback row are
+  // fixed; the hint area may take the rest, up to the suggestion cap, and then
+  // the input area grows into what's left, up to its own cap.
   const maxHintRows = Math.max(
     Math.min(state.maxSuggestionRows || 1, rows - 4),
     1,
   );
   const hints = hintLines(state, cols, maxHintRows);
+  const maxInput = Math.max(
+    Math.min(state.maxInputRows || 1, rows - 3 - hints.length),
+    1,
+  );
+  const input = inputRows(state, cols, maxInput);
   const hintRow = rows - hints.length;
-  const inputRow = hintRow - 1;
+  const inputRow = hintRow - input.length;
   const sepRow = inputRow - 1;
   const scrollHeight = Math.max(sepRow - 1, 1);
 
@@ -175,7 +181,9 @@ export function renderFrame(state, size, now = Date.now()) {
       cols,
     );
   }
-  lines[inputRow] = truncateAnsi(inputLine(state), cols);
+  for (let i = 0; i < input.length; i += 1) {
+    lines[inputRow + i] = truncateAnsi(input[i], cols);
+  }
   for (let i = 0; i < hints.length; i += 1) {
     lines[hintRow + i] = truncateAnsi(hints[i], cols);
   }
@@ -329,14 +337,82 @@ export function scrollOutput(state, cols, height, delta) {
   };
 }
 
-function inputLine(state) {
-  if (state.approval) {
-    return `${YELLOW}run command:${RESET} ${state.approval.command}  ${DIM}[y/N]${RESET}`;
+/**
+ * Split the input into display rows: each logical line wrapped to the width
+ * after its two-column prefix, leaving a column for a caret at the end.
+ * @param {string} input
+ * @param {number} cols
+ * @returns {{ start: number, end: number }[]} Input index ranges
+ */
+export function layoutInput(input, cols) {
+  const width = Math.max(cols - 3, 1);
+  const rows = [];
+  let start = 0;
+  for (const line of input.split('\n')) {
+    const end = start + line.length;
+    let at = start;
+    do {
+      rows.push({ start: at, end: Math.min(at + width, end) });
+      at += width;
+    } while (at < end);
+    start = end + 1;
   }
-  const before = state.input.slice(0, state.cursor);
-  const at = state.input[state.cursor] ?? ' ';
-  const after = state.input.slice(state.cursor + 1);
-  return `${CYAN}›${RESET} ${before}${REVERSE}${at}${RESET}${after}`;
+  return rows;
+}
+
+// The row holding the cursor: the last row whose start is at or before it.
+function cursorRow(rows, cursor) {
+  let found = 0;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (rows[i].start <= cursor) {
+      found = i;
+    }
+  }
+  return found;
+}
+
+/**
+ * The input area's rows: `› ` before the first, two spaces before the rest,
+ * and the reverse-video caret at the cursor. Past maxRows it shows a window
+ * that keeps the cursor in view, with a dim ↑ / ↓ where rows are hidden.
+ * @param {import('./tui-state.mjs').TuiState} state
+ * @param {number} cols
+ * @param {number} maxRows
+ * @returns {string[]}
+ */
+function inputRows(state, cols, maxRows) {
+  if (state.approval) {
+    return [
+      `${YELLOW}run command:${RESET} ${state.approval.command}  ${DIM}[y/N]${RESET}`,
+    ];
+  }
+  const rows = layoutInput(state.input, cols);
+  const at = cursorRow(rows, state.cursor);
+  const top = Math.max(Math.min(at, rows.length - maxRows), 0);
+  const shown = rows.slice(top, top + maxRows);
+  return shown.map((row, i) => {
+    let prefix = '  ';
+    if (row.start === 0) {
+      prefix = `${CYAN}›${RESET} `;
+    }
+    if (i === 0 && top > 0) {
+      prefix = `${DIM}↑${RESET} `;
+    } else if (i === shown.length - 1 && top + shown.length < rows.length) {
+      prefix = `${DIM}↓${RESET} `;
+    }
+    return prefix + rowText(state, row, top + i === at);
+  });
+}
+
+// One row's text, tabs drawn as a space, with the caret if the cursor is here.
+function rowText(state, row, hasCursor) {
+  const text = state.input.slice(row.start, row.end).replace(/\t/g, ' ');
+  if (!hasCursor) {
+    return text;
+  }
+  const offset = state.cursor - row.start;
+  const at = text[offset] ?? ' ';
+  return `${text.slice(0, offset)}${REVERSE}${at}${RESET}${text.slice(offset + 1)}`;
 }
 
 // The hint area's rows, bottom of the frame. One row, except while slash
@@ -361,7 +437,7 @@ function hintLines(state, cols, maxRows) {
     return suggestionRows(matches, cols, maxRows);
   }
   return [
-    `${DIM}enter: send · ctrl-p: history · wheel/pgup: scroll · /help: commands · ctrl-c: quit${RESET}`,
+    `${DIM}enter: send · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,
   ];
 }
 

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   contextMeter,
   displayWidth,
+  layoutInput,
   renderFrame,
   renderMarkdown,
   truncateAnsi,
@@ -229,6 +230,78 @@ describe('renderFrame', () => {
     assert.match(rows[2], /^─+$/);
     assert.ok(rows[3].startsWith('› /'));
     assert.ok(rows[5].endsWith('…'), 'capped at the two rows left');
+  });
+
+  it('the input area grows with the text up to maxInputRows and never squeezes the output pane below one row', () => {
+    const state = createTuiState();
+    state.input = 'one\ntwo\nthree';
+    state.cursor = state.input.length;
+    let rows = frameRows(renderFrame(state, { rows: 24, cols: 40 }, 0));
+    assert.equal(rows.length, 24);
+    // The trailing space on the last row is the caret.
+    assert.deepEqual(rows.slice(20, 23), ['› one', '  two', '  three ']);
+    assert.match(rows[19], /^─+$/, 'separator sits above the input area');
+
+    // A tiny terminal keeps one output row; the input gets what's left.
+    state.input = 'a\nb\nc\nd\ne\nf';
+    state.cursor = state.input.length;
+    rows = frameRows(renderFrame(state, { rows: 7, cols: 40 }, 0));
+    assert.equal(rows.length, 7);
+    assert.match(rows[2], /^─+$/, 'header, one output row, then the separator');
+    assert.equal(rows.length - 4, 3, 'three input rows fit');
+  });
+
+  it('past maxInputRows the input area follows the cursor and marks hidden lines', () => {
+    const state = createTuiState({ maxInputRows: 3 });
+    state.input = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'].join('\n');
+    state.cursor = state.input.length;
+    let rows = frameRows(renderFrame(state, { rows: 24, cols: 40 }, 0));
+    assert.deepEqual(
+      rows.slice(20, 23),
+      ['↑ l4', '  l5', '  l6 '],
+      'end in view',
+    );
+
+    state.cursor = 0;
+    rows = frameRows(renderFrame(state, { rows: 24, cols: 40 }, 0));
+    assert.deepEqual(
+      rows.slice(20, 23),
+      ['› l1', '  l2', '↓ l3'],
+      'start in view',
+    );
+  });
+
+  it('layoutInput wraps long lines and keeps a column for the caret', () => {
+    // 10 columns: 2 for the prefix, 1 for an end-of-row caret, 7 of text.
+    assert.deepEqual(layoutInput('abcdefghij\nxy', 10), [
+      { start: 0, end: 7 },
+      { start: 7, end: 10 },
+      { start: 11, end: 13 },
+    ]);
+    assert.deepEqual(layoutInput('', 10), [{ start: 0, end: 0 }]);
+  });
+
+  it('draws tabs in the input as spaces', () => {
+    const state = createTuiState();
+    state.input = 'a\tb';
+    state.cursor = 0;
+    const rows = frameRows(renderFrame(state, { rows: 10, cols: 40 }, 0));
+    assert.equal(rows[8], '› a b');
+  });
+
+  it('slash suggestions are hidden once the input has more than one line', () => {
+    const state = createTuiState();
+    state.input = '/c\nmore';
+    state.cursor = state.input.length;
+    const frame = renderFrame(state, size, 0);
+    assert.ok(!frame.includes('/compact'));
+    assert.ok(frame.includes('enter: send'));
+  });
+
+  it('the hint row mentions shift+enter', () => {
+    const state = createTuiState();
+    const frame = renderFrame(state, { rows: 10, cols: 80 }, 0);
+    assert.ok(frame.includes('shift+enter: newline'));
   });
 
   it('restores the static hint once the command word is settled', () => {

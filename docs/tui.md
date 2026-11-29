@@ -33,6 +33,14 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   returns to live output. Reaching the bottom also resumes following. New
   output holds your reading position, with a count of lines below in the
   separator. The input, status, and command approvals stay visible.
+- **Multi-line input.** Pasting keeps newlines: a pasted stack trace or diff
+  lands in the input as-is and waits for Enter. **Shift+Enter** starts a new
+  line where the terminal reports it (kitty, Ghostty, WezTerm, foot, iTerm2
+  3.5+, xterm); macOS Terminal.app sends Shift+Enter as plain Enter, so use
+  **Option+Enter** (with "Use Option as Meta key" on) or **Ctrl+J** there —
+  both work everywhere. The input grows to 8 rows and then scrolls within
+  itself; ← / →, Home / End, and Backspace work across lines. Pastes over
+  200,000 characters are refused with a notice (`KODR_MAX_PASTE_CHARS`).
 - **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
   line, and pressing it again goes further back; **Ctrl+N** goes forward and
   finally returns what you were typing. Every line you submit (prompts and

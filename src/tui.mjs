@@ -20,14 +20,19 @@ import { discoverSkills } from './skills.mjs';
 import {
   completeCommand,
   dispatchCommand,
-  PROMPT_ECHO,
+  echoPrompt,
 } from './tui-commands.mjs';
 import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
   attachTuiInput,
+  KEYS_OFF,
+  KEYS_ON,
   MOUSE_OFF,
   MOUSE_ON,
+  maxPasteChars,
+  PASTE_OFF,
+  PASTE_ON,
 } from './tui-input.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
@@ -42,6 +47,7 @@ import {
   historyNext,
   historyPrev,
   insertChar,
+  insertText,
   moveCursor,
   pushLine,
   resetHistoryNav,
@@ -51,8 +57,6 @@ import {
   setRunning,
   takeInput,
 } from './tui-state.mjs';
-
-const CARET = PROMPT_ECHO;
 
 // How long a first Ctrl-C waits for a confirming second press before standing
 // down. Overridable per session via options.quitConfirmMs.
@@ -70,6 +74,8 @@ const QUIT_CONFIRM_MS = 3000;
  *   mouse?: boolean,
  *   mouseEscapeTimeoutMs?: number,
  *   maxMouseSequenceLength?: number,
+ *   maxInputRows?: number,
+ *   maxPasteChars?: number,
  *   promptHistoryMax?: number,
  *   promptHistoryMaxChars?: number,
  *   stdin?: NodeJS.ReadableStream,
@@ -95,6 +101,7 @@ export function runTui(firstPrompt, options) {
   const state = createTuiState({
     model: options.model,
     maxSuggestionRows: options.maxSuggestionRows,
+    maxInputRows: options.maxInputRows,
   });
 
   let lastMessages = options.priorMessages || null;
@@ -205,7 +212,7 @@ export function runTui(firstPrompt, options) {
     busy = true;
     currentAbort = new AbortController();
     setRunning(state, true);
-    pushLine(state, `${CARET} ${prompt}`);
+    echoPrompt(state, prompt);
     // Remember the task prompt for /retry (but not the /compact meta-command,
     // which isn't a task to re-run).
     if (prompt !== '/compact') {
@@ -317,7 +324,12 @@ export function runTui(firstPrompt, options) {
       recallHistory(key.name);
       return;
     }
-    if (key.name === 'return' || key.name === 'enter') {
+    if (isNewlineKey(key)) {
+      insertText(state, '\n');
+      requestRender();
+      return;
+    }
+    if (key.name === 'return') {
       const text = takeInput(state).trim();
       resetHistoryNav(state);
       requestRender();
@@ -327,6 +339,31 @@ export function runTui(firstPrompt, options) {
       return;
     }
     handleEditKey(str, key);
+  }
+
+  // A bracketed paste (specs/tui-multiline-input.yaml): inserted whole, never
+  // sent; dropped during an approval so a pasted "y" can't answer it.
+  function onPaste(paste) {
+    if (cleaned) {
+      return;
+    }
+    if (state.quitPending) {
+      standDownQuit();
+    }
+    if (state.approval) {
+      return;
+    }
+    if ('tooLarge' in paste) {
+      pushLine(
+        state,
+        formatNotice(
+          `paste of ${paste.tooLarge} characters discarded (limit ${maxPasteChars(options.maxPasteChars)})`,
+        ),
+      );
+    } else {
+      insertText(state, paste.text);
+    }
+    requestRender();
   }
 
   function recallHistory(name) {
@@ -483,6 +520,9 @@ export function runTui(firstPrompt, options) {
       resolveApproval(true);
       return;
     }
+    if (isNewlineKey(key)) {
+      return; // a newline is not an answer
+    }
     if (
       str === 'n' ||
       str === 'N' ||
@@ -551,7 +591,9 @@ export function runTui(firstPrompt, options) {
     }
     stdin.pause();
     // Show cursor, reset scroll region, leave the alternate screen.
-    stdout.write(`${MOUSE_OFF}${ALT_SCROLL_OFF}\x1b[?25h\x1b[r\x1b[?1049l`);
+    stdout.write(
+      `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`,
+    );
     process.removeListener('SIGTERM', onTerm);
     process.removeListener('exit', cleanup);
     process.removeListener('uncaughtException', onFatal);
@@ -588,7 +630,7 @@ export function runTui(firstPrompt, options) {
     (direction) => {
       scroll(direction * (options.wheelScrollLines ?? 3));
     },
-    options,
+    { ...options, onPaste },
   );
   if (stdin.isTTY) {
     stdin.setRawMode(true);
@@ -600,7 +642,11 @@ export function runTui(firstPrompt, options) {
   process.on('uncaughtException', onFatal);
   process.on('unhandledRejection', onFatal);
 
-  stdout.write(`\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}`);
+  // Paste and key-reporting modes go on inside the alternate screen: the
+  // kitty protocol keeps a separate flag stack per screen.
+  stdout.write(
+    `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}`,
+  );
   draw();
   refreshSkills();
 
@@ -611,6 +657,14 @@ export function runTui(firstPrompt, options) {
   return new Promise((resolve) => {
     resolveSession = resolve;
   });
+}
+
+// Shift/Alt+Enter (the input filter turns kitty and modifyOtherKeys
+// Shift+Enter into Alt+Enter) and Ctrl+J insert a newline; Enter sends.
+function isNewlineKey(key) {
+  return (
+    (key.name === 'return' && (key.meta || key.shift)) || key.name === 'enter'
+  );
 }
 
 function isPrintable(str, key) {

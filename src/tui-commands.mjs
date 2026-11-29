@@ -19,6 +19,20 @@ import { pushLine, resetContextTokens } from './tui-state.mjs';
 export const PROMPT_ECHO = '\x1b[36m›\x1b[0m';
 
 /**
+ * Echo a submitted line into scrollback: every line of a multi-line input,
+ * the first after the caret and the rest indented to match.
+ * @param {import('./tui-state.mjs').TuiState} state
+ * @param {string} text
+ */
+export function echoPrompt(state, text) {
+  const [first, ...rest] = text.split('\n');
+  pushLine(state, `${PROMPT_ECHO} ${first}`);
+  for (const line of rest) {
+    pushLine(state, `  ${line}`);
+  }
+}
+
+/**
  * @typedef {object} TuiSession
  * @property {string} provider - Resolved provider name (display/print only)
  * @property {string} [model] - Chosen model id (--model or /model); unset resolves per run
@@ -227,7 +241,7 @@ export function dispatchCommand(input, state, session) {
   if (!def) {
     return { handled: false, effect: 'none' };
   }
-  pushLine(state, `${PROMPT_ECHO} ${input.trim()}`);
+  echoPrompt(state, input.trim());
   const result = def.run(state, parsed.arg, session) || {};
   return {
     handled: true,
