@@ -13,6 +13,7 @@
 import { runDoctorChecks } from './doctor.mjs';
 import { formatDoctorReport, formatNotice } from './format.mjs';
 import { run } from './harness.mjs';
+import { completeMention, listMentionPaths, mentionNote } from './mentions.mjs';
 import { openPromptHistory, recordPrompt } from './prompt-history.mjs';
 import { resolveProviderName } from './provider.mjs';
 import { runShell } from './shell.mjs';
@@ -84,6 +85,9 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   maxPasteChars?: number,
  *   promptHistoryMax?: number,
  *   promptHistoryMaxChars?: number,
+ *   mentionMaxFiles?: number,
+ *   mentionMaxSuggestions?: number,
+ *   mentionListTimeoutMs?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -108,6 +112,7 @@ export function runTui(firstPrompt, options) {
   const state = createTuiState({
     model: options.model,
     maxSuggestionRows: options.maxSuggestionRows,
+    maxMentionSuggestions: options.mentionMaxSuggestions,
     maxInputRows: options.maxInputRows,
   });
 
@@ -190,6 +195,18 @@ export function runTui(firstPrompt, options) {
   // Skill names for /help and the slash autocomplete
   // (specs/tui-slash-commands.yaml). Re-read after every run so a skill added
   // mid-session appears after the next turn; a failed read keeps the old list.
+  // Workspace paths for @ mentions (specs/tui-file-mentions.yaml); never
+  // rejects, so a failed listing just means no suggestions.
+  function refreshMentions() {
+    listMentionPaths(options.cwd || '.', {
+      maxFiles: options.mentionMaxFiles,
+      timeoutMs: options.mentionListTimeoutMs,
+    }).then((mentions) => {
+      state.mentions = mentions;
+      requestRender();
+    });
+  }
+
   function refreshSkills() {
     discoverSkills(options.cwd || '.')
       .then((skills) => {
@@ -240,7 +257,10 @@ export function runTui(firstPrompt, options) {
     requestRender();
     ticker = setInterval(requestRender, 1000);
     try {
-      const result = await run(prompt, buildRunOptions());
+      // The model is told which known paths the prompt @mentions; the echo,
+      // history, queue, and /retry keep the text as typed.
+      const sent = prompt + mentionNote(prompt, state.mentions);
+      const result = await run(sent, buildRunOptions());
       lastMessages = result.messages;
       session.messages = result.messages || [];
       // Show the model the run actually used; leave session.model unset so the
@@ -261,6 +281,7 @@ export function runTui(firstPrompt, options) {
       // Quit mid-run: the run was aborted, and a queued follow-up is dropped.
       if (!cleaned) {
         refreshSkills();
+        refreshMentions();
         requestRender();
         const queued = dequeue(state);
         if (queued) {
@@ -585,6 +606,11 @@ export function runTui(firstPrompt, options) {
   // Tab completes a partially-typed slash command in place (see
   // src/tui-commands.mjs completeCommand); a no-op for anything else.
   function completeInput() {
+    const mention = completeMention(state.input, state.cursor, state.mentions);
+    if (mention) {
+      setInput(state, mention.input, mention.cursor);
+      return;
+    }
     const completed = completeCommand(state.input, state.skills);
     if (completed !== state.input) {
       setInput(state, completed);
@@ -693,6 +719,7 @@ export function runTui(firstPrompt, options) {
   );
   draw();
   refreshSkills();
+  refreshMentions();
 
   if (firstPrompt?.trim()) {
     submitLine(firstPrompt.trim());

@@ -518,6 +518,77 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('typing @ and Tab in the running TUI completes a path, and the run receives the note while the echo shows the typed text', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-mention-'));
+    spawnSync('git', ['init', '-q'], { cwd });
+    await mkdir(join(cwd, 'src'));
+    await writeFile(join(cwd, 'src', 'app.mjs'), 'export {};\n');
+    /** @type {any[]} */
+    const bodies = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"data":[{"id":"stub-loaded"}]}');
+        return;
+      }
+      if (req.url !== '/v1/chat/completions') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      let raw = '';
+      req.on('data', (c) => {
+        raw += c;
+      });
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        provider: 'lmstudio',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        cwd,
+        promptHistoryMax: 0,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('enter: send'));
+      io.stdin.write('@sr');
+      await waitFor(() => io.frame().includes('@src/ · @src/app.mjs'));
+      io.stdin.write('\t');
+      await waitFor(() => io.frame().includes('› @src/ '));
+      io.stdin.write('ap\t');
+      await waitFor(() => io.frame().includes('› @src/app.mjs '));
+      io.stdin.write('explain\r');
+      await waitFor(() => io.text().includes('all done'), 5000);
+      const user = bodies[0].messages.find((m) => m.role === 'user');
+      assert.ok(user.content.startsWith('@src/app.mjs explain'));
+      assert.match(
+        user.content,
+        /relative to the workspace.*\n- src\/app\.mjs$/s,
+      );
+      assert.ok(io.text().includes('› @src/app.mjs explain'), 'echo as typed');
+      assert.ok(!io.text().includes('Paths mentioned'), 'note not shown');
+      io.stdin.write('/quit\r');
+      await done;
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('settleWithin reports whether a promise settled before the timeout', async () => {
     assert.equal(await settleWithin(Promise.resolve(), 50), true);
     assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);

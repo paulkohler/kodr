@@ -51,6 +51,15 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   Cmd+Delete to send `\x15`. Option+Delete needs Option to act as Meta
   ("Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2) unless the
   terminal speaks the kitty protocol.
+- **`@` file mentions.** Type `@` and the hint row lists matching files and
+  folders in the workspace (from `git ls-files`, so `.gitignore` applies) —
+  the best 20, with a `+N more` count, narrowing as you type;
+  matching is fuzzy, so `@tuiren` finds `src/tui-render.mjs`. **Tab** completes
+  the first (brighter) suggestion — a folder like `@src/` stays open so you can
+  keep typing into it. On send the model gets your prompt plus a short list of
+  the mentioned paths to read; only the path is sent, never the contents, so a
+  mention costs almost no context. Outside a git repository `@` suggests
+  nothing.
 - **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
   line, and pressing it again goes further back; **Ctrl+N** goes forward and
   finally returns what you were typing. Every line you submit (prompts and

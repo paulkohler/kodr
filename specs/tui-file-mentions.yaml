@@ -1,0 +1,113 @@
+name: tui-file-mentions
+status: implemented
+
+description: >
+  `@path` mentions in the TUI input: type `@` and the hint area lists matching
+  workspace files and folders, Tab completes the best one, and on send the
+  model is told which paths were mentioned. Pointing the model at the right
+  file is most of the work of a coding prompt, and typing `src/tui-render.mjs`
+  from memory is slow and error-prone.
+
+  Mentions carry the path only, never the file's contents: the model reads
+  what it needs with read_file / list_files, under the usual path jail and
+  output caps. Inlining contents would let one `@package-lock.json` fill a
+  small local model's context window before the turn starts.
+
+inputs:
+  mentionMaxFiles:
+    type: number
+    required: false
+    description: >
+      Most files kept from git ls-files; the rest are dropped from
+      suggestions (they can still be typed). options.mentionMaxFiles;
+      default 50,000.
+  mentionMaxSuggestions:
+    type: number
+    required: false
+    description: >
+      Most mention suggestions shown at once. options.mentionMaxSuggestions;
+      default 20.
+  mentionListTimeoutMs:
+    type: number
+    required: false
+    description: >
+      Time allowed for git ls-files before the listing is abandoned (no
+      suggestions until the next refresh). options.mentionListTimeoutMs;
+      default 5000ms.
+
+constraints:
+  - >
+    The file list comes from `git ls-files -z --cached --others
+    --exclude-standard` run in the workspace: tracked plus untracked files,
+    honouring .gitignore, relative to the workspace (a subdirectory of a repo
+    lists only its own subtree). Folders are derived from the file paths --
+    every ancestor directory, written with a trailing `/`. Paths containing
+    whitespace are left out, since a mention ends at whitespace. Outside a git
+    repo, or if git is missing, fails, or times out, the list is empty and `@`
+    suggests nothing -- silently, no notice.
+  - >
+    The list is loaded at startup and refreshed after each turn (alongside
+    the skill refresh), so files the model created show up. Loading never
+    blocks input; until it lands there are no suggestions.
+  - >
+    A mention is a token that starts with `@` at the start of the input or
+    after whitespace, and runs to the next whitespace; `user@example.com` is
+    not one. The active mention is the one the cursor is at the end of, on
+    any line of a multi-line input. While there is an active mention with
+    matches, the hint area lists the best mentionMaxSuggestions of them as
+    `@path`, the first -- the one Tab will pick -- drawn brighter than the
+    rest, and `+N more` when matches were left out. Each keystroke matches
+    the whole list again, so a path outside the first 20 appears as soon as
+    enough of it is typed. (A wall of every path in the repo on a bare `@`
+    was more noise than help.) The suggestion-row cap the slash commands use
+    (specs/tui-slash-commands.yaml) still applies on a narrow terminal.
+  - >
+    Matching is case-insensitive over files and folders, ranked in tiers:
+    the path starts with the query; then the last path segment starts with
+    the query's last segment; then the path contains the query; then the
+    query's characters appear in order (fuzzy, so `tuiren` finds
+    `src/tui-render.mjs`). Within a tier, shallower paths come first, then
+    alphabetical. So `@` alone lists the top-level entries, and `@src/` lists
+    src's direct children before anything deeper. Results are cached per
+    query and list, since the frame redraws while output streams.
+  - >
+    Tab with an active mention that has matches replaces the mention with
+    `@` plus the first match. A file gets a trailing space (unless one follows
+    already), ready for the rest of the prompt; a folder keeps its trailing
+    `/` and no space, so Tab and more typing drill down. Tab otherwise keeps
+    its slash-command job. Up/Down stay as scrolling, so there is no
+    selecting a lower suggestion except by typing more of it.
+  - >
+    On send the typed text is what scrollback echoes, history stores, the
+    queue holds, and /retry re-runs. What run() receives is that text plus,
+    when it mentions at least one path in the current list (a folder with or
+    without its trailing `/`; trailing `,` `.` `:` `;` `)` ignored), a short
+    note naming each mentioned path once, in order, marking folders --
+    "Paths mentioned above, relative to the workspace: read files with
+    read_file and folders with list_files". Mentions of paths not in the list
+    are left as typed with no note.
+  - >
+    Out of scope: inlining file contents, paths with spaces (quoting), and
+    choosing a lower suggestion with the arrow keys.
+
+tests:
+  unit:
+    - parseLsFiles splits NUL-separated output, drops whitespace paths, caps the count, and derives folders
+    - listMentionPaths returns an empty list outside a git repository
+    - listMentionPaths lists tracked and untracked files and skips ignored ones
+    - activeMention finds the @token the cursor ends, on any line, and ignores email addresses
+    - matchMentions ranks prefix, segment prefix, substring, then fuzzy, shallower first
+    - matchMentions with an empty query lists the top-level entries
+    - completeMention inserts the first match, with a space after a file and none after a folder
+    - mentionNote names each mentioned file and folder once, in order, and ignores unknown paths and trailing punctuation
+    - mentionNote returns no note when nothing known is mentioned
+    - the hint area lists mention suggestions and highlights the first
+    - mention suggestions are capped at mentionMaxSuggestions with a count of the rest
+    - typing @ and Tab in the running TUI completes a path, and the run receives the note while the echo shows the typed text
+
+deliverables:
+  - src/mentions.mjs (listing, matching, completion, note)
+  - hint rendering in src/tui-render.mjs
+  - Tab, refresh, and send wiring in src/tui.mjs
+  - test/mentions.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

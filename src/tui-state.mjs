@@ -7,6 +7,8 @@
  * queue, approval mode) unit-testable without a terminal.
  */
 
+import { EMPTY_MENTIONS } from './mentions.mjs';
+
 /**
  * @typedef {object} TuiState
  * @property {string} model
@@ -28,6 +30,8 @@
  * @property {Set<string>} noticeSeen
  * @property {boolean} quitPending
  * @property {string[]} skills - Workspace skill names, for /help and autocomplete
+ * @property {import('./mentions.mjs').MentionList} mentions - Workspace paths for @ suggestions
+ * @property {number} maxMentionSuggestions - Most @ suggestions shown at once
  * @property {number} maxSuggestionRows - Rows the slash-command suggestions may wrap onto
  * @property {number} maxInputRows - Rows the input area may grow to before it scrolls
  * @property {string[]} history - Submitted lines, oldest first, for Ctrl+P/N recall
@@ -40,9 +44,11 @@ export const DEFAULT_MAX_SUGGESTION_ROWS = 6;
 
 /** Default rows the multi-line input area may grow to. */
 export const DEFAULT_MAX_INPUT_ROWS = 8;
+/** Default cap on @ mention suggestions shown at once. */
+export const DEFAULT_MAX_MENTION_SUGGESTIONS = 20;
 
 /**
- * @param {{ model?: string, maxSuggestionRows?: number, maxInputRows?: number }} [init]
+ * @param {{ model?: string, maxSuggestionRows?: number, maxInputRows?: number, maxMentionSuggestions?: number }} [init]
  * @returns {TuiState} A fresh TUI state.
  */
 export function createTuiState(init = {}) {
@@ -77,6 +83,11 @@ export function createTuiState(init = {}) {
     // Skill names the shell discovers at startup and after each run
     // (specs/tui-slash-commands.yaml); suggested after the built-ins.
     skills: [],
+    // Workspace files and folders for @ mentions (specs/tui-file-mentions.yaml),
+    // loaded at startup and after each run.
+    mentions: EMPTY_MENTIONS,
+    maxMentionSuggestions:
+      init.maxMentionSuggestions || DEFAULT_MAX_MENTION_SUGGESTIONS,
     maxSuggestionRows: init.maxSuggestionRows || DEFAULT_MAX_SUGGESTION_ROWS,
     maxInputRows: init.maxInputRows || DEFAULT_MAX_INPUT_ROWS,
     // Prompt history recall (specs/tui-prompt-history.yaml).
@@ -311,9 +322,9 @@ export function cursorEnd(state) {
  * @param {TuiState} state
  * @param {string} value
  */
-export function setInput(state, value) {
+export function setInput(state, value, cursor = value.length) {
   state.input = value;
-  state.cursor = value.length;
+  state.cursor = cursor;
 }
 
 /**

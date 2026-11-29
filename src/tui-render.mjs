@@ -9,6 +9,7 @@
  */
 
 import { COMPACTION_THRESHOLD } from './compact.mjs';
+import { activeMention, matchMentions } from './mentions.mjs';
 import { matchCommands } from './tui-commands.mjs';
 
 const RESET = '\x1b[0m';
@@ -432,35 +433,66 @@ function hintLines(state, cols, maxRows) {
   // matching the prefix, narrowing as more is typed (see
   // specs/tui-slash-commands.yaml). Falls back to the static hint once the
   // input isn't a partial command (or matches nothing).
+  // An @mention at the cursor lists matching workspace paths, the one Tab
+  // picks first and brighter (specs/tui-file-mentions.yaml).
+  const mention = activeMention(state.input, state.cursor);
+  if (mention) {
+    const paths = matchMentions(state.mentions, mention.query);
+    if (paths.length > 0) {
+      return suggestionRows(
+        mentionPieces(paths, state.maxMentionSuggestions),
+        cols,
+        maxRows,
+        true,
+      );
+    }
+  }
   const matches = matchCommands(state.input, state.skills);
   if (matches.length > 0) {
-    return suggestionRows(matches, cols, maxRows);
+    return suggestionRows(
+      matches.map((name) => `/${name}`),
+      cols,
+      maxRows,
+      false,
+    );
   }
   return [
     `${DIM}enter: send · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,
   ];
 }
 
-// Lay `/name` suggestions out with the same ` · ` the static hint uses,
-// wrapping onto further rows as needed. Past maxRows, the last row is refit to
-// leave room for a trailing ` …`.
-function suggestionRows(names, cols, maxRows) {
-  const sep = ' · ';
-  const packed = packRows(
-    names.map((name) => `/${name}`),
-    cols,
-    sep,
-  );
-  if (packed.length <= maxRows) {
-    return packed.map((row) => `${DIM}${row.join(sep)}${RESET}`);
+// The best `cap` paths as `@path`, then `+N more` for the rest.
+function mentionPieces(paths, cap) {
+  const pieces = paths.slice(0, cap).map((path) => `@${path}`);
+  if (paths.length > cap) {
+    pieces.push(`+${paths.length - cap} more`);
   }
-  const ellipsis = ' …';
-  const kept = packed.slice(0, maxRows);
-  const last = packRows(kept[maxRows - 1], cols - ellipsis.length, sep)[0];
-  kept[maxRows - 1] = last;
-  const rows = kept.map((row) => `${DIM}${row.join(sep)}`);
-  rows[maxRows - 1] += ellipsis;
-  return rows.map((row) => `${row}${RESET}`);
+  return pieces;
+}
+
+// Lay suggestions (`/name`, `@path`) out with the same ` · ` the static hint
+// uses, wrapping onto further rows as needed. Past maxRows, the last row is
+// refit to leave room for a trailing ` …`. highlightFirst draws the first
+// piece at full brightness: the one Tab picks.
+function suggestionRows(pieces, cols, maxRows, highlightFirst) {
+  const sep = ' · ';
+  let kept = packRows(pieces, cols, sep);
+  let ellipsis = '';
+  if (kept.length > maxRows) {
+    ellipsis = ' …';
+    kept = kept.slice(0, maxRows);
+    kept[maxRows - 1] = packRows(
+      kept[maxRows - 1],
+      cols - ellipsis.length,
+      sep,
+    )[0];
+  }
+  const rows = kept.map((row) => row.join(sep));
+  if (highlightFirst) {
+    rows[0] = `${RESET}${pieces[0]}${DIM}${rows[0].slice(pieces[0].length)}`;
+  }
+  rows[rows.length - 1] += ellipsis;
+  return rows.map((row) => `${DIM}${row}${RESET}`);
 }
 
 // Greedily pack pieces into rows no wider than width (a piece wider than the

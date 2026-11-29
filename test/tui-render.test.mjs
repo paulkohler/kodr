@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { parseLsFiles } from '../src/mentions.mjs';
 import {
   contextMeter,
   displayWidth,
@@ -296,6 +297,48 @@ describe('renderFrame', () => {
     const frame = renderFrame(state, size, 0);
     assert.ok(!frame.includes('/compact'));
     assert.ok(frame.includes('enter: send'));
+  });
+
+  it('the hint area lists mention suggestions and highlights the first', () => {
+    const state = createTuiState();
+    state.mentions = parseLsFiles('src/tui.mjs\0src/tui-render.mjs\0README.md');
+    state.input = 'explain @src/tu';
+    state.cursor = state.input.length;
+    const frame = renderFrame(state, size, 0);
+    const hint = frameRows(frame).at(-1);
+    assert.equal(hint, '@src/tui-render.mjs · @src/tui.mjs');
+    assert.ok(
+      frame.includes(`${RESET}@src/tui-render.mjs\x1b[2m · @src/tui.mjs`),
+      'the first, which Tab picks, is drawn undimmed',
+    );
+    state.input = 'explain @zzz';
+    state.cursor = state.input.length;
+    assert.ok(renderFrame(state, size, 0).includes('enter: send'));
+  });
+
+  it('mention suggestions are capped at mentionMaxSuggestions with a count of the rest', () => {
+    const paths = [];
+    for (let i = 0; i < 30; i += 1) {
+      paths.push(`f${String(i).padStart(2, '0')}.md`);
+    }
+    const state = createTuiState({ maxMentionSuggestions: 3 });
+    state.mentions = parseLsFiles(paths.join('\0'));
+    state.input = '@f';
+    state.cursor = 2;
+    const wide = { rows: 20, cols: 120 };
+    assert.equal(
+      frameRows(renderFrame(state, wide, 0)).at(-1),
+      '@f00.md · @f01.md · @f02.md · +27 more',
+    );
+    state.input = '@f2';
+    state.cursor = 3;
+    assert.equal(
+      frameRows(renderFrame(state, wide, 0)).at(-1),
+      // f20-f29 start with "f2"; f02 and f12 match fuzzily, ranked after.
+      '@f20.md · @f21.md · @f22.md · +9 more',
+      'typing narrows the whole list, not just what was shown',
+    );
+    assert.equal(createTuiState().maxMentionSuggestions, 20);
   });
 
   it('the hint row mentions shift+enter', () => {
