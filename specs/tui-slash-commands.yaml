@@ -155,7 +155,7 @@ constraints:
   - >
     "/doctor: run the preflight checks (specs/doctor.yaml) and print the report
     inline. Effect doctor (the shell runs the checks). Read-only."
-  - "/quit (/exit): leave the TUI cleanly -- the same teardown as Ctrl-C. Effect quit."
+  - "/quit (/exit): leave the TUI cleanly -- the same teardown as Ctrl-C, which stops a running turn first (specs/tui.yaml). Effect quit."
 
   # Autocomplete hint
   - >

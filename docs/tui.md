@@ -77,6 +77,10 @@ insurance, it asks you to press it again (`press ctrl-c again to quit`). While a
 run is active the first press interrupts it (like `/stop`); a second press
 within a few seconds quits, so it's still an escape hatch mid-run. Any other key
 stands the quit down. Either way the terminal is restored cleanly on exit.
+Quitting mid-run (`/quit`, `/exit`, or the second Ctrl-C) stops the running turn
+— its model request and any running command — rather than leaving it working
+in the background, drops a queued follow-up, and prints
+`kodr: stopped the running turn`.
 
 Text selection is left to your terminal: drag to select and copy as usual. The
 TUI doesn't capture the mouse by default; the wheel still scrolls because the
@@ -129,7 +133,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |
 | `/reasoning`            | Toggle reasoning tokens (where the provider supports it)       |
 | `/doctor`               | Run the preflight checks inline                                |
-| `/quit`, `/exit`        | Leave the TUI (equivalent to Ctrl-C)                           |
+| `/quit`, `/exit`        | Leave the TUI, stopping a running turn (like Ctrl-C twice)     |
 
 Behavior, edge cases, and the test contract live in
 [`specs/tui-slash-commands.yaml`](../specs/tui-slash-commands.yaml). (`/memory`

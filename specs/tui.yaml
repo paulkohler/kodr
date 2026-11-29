@@ -171,6 +171,23 @@ constraints:
     while a stray single press never drops the session. Teardown is unchanged:
     the terminal is restored on quit, SIGTERM, and uncaught errors.
 
+  - >
+    Quitting stops the running turn. /quit, /exit, and the confirming second
+    Ctrl-C used to restore the terminal and return to the shell while the
+    run carried on unseen -- still calling the model, running commands, and
+    editing files -- and the process stayed alive until it finished. Now
+    every cleanup path (quit, SIGTERM, a fatal error) aborts the run's
+    signal (specs/cancel.yaml) as it leaves the screen, which kills a running
+    command's process group and destroys the model request, settles a
+    pending approval as denied, and drops a queued follow-up instead of
+    starting it.
+  - >
+    After quitting mid-run the TUI waits for the aborted run to unwind, so
+    its run record is written as cancelled, then prints `kodr: stopped the
+    running turn` to the restored terminal. The wait is bounded by
+    options.quitStopTimeoutMs (default 3000ms). If the run hasn't unwound by
+    then, runTui resolves with runStopped false, the CLI says so on stderr
+    and exits 1 rather than leaving the process running.
 tests:
   unit:
     - scrolling clamps at both ends, follows live output by default, and resumes at the bottom
@@ -221,3 +238,5 @@ tests:
     - mouse modes are disabled on quit and fatal cleanup with no later redraw
     - driving runTui with injected streams, typing /help lists the commands and /quit exits cleanly
     - typing a partial command shows autocomplete, and two Ctrl-C are needed to quit
+    - /exit during a run aborts the model request, prints that the turn stopped, and resolves without waiting for the model
+    - settleWithin reports whether a promise settled before the timeout

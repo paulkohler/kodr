@@ -492,7 +492,14 @@ async function dispatch(args) {
     const { runTui } = await import('./tui.mjs');
     options.reporter = undefined;
     options.quiet = false;
-    await runTui(args.prompt || '', options);
+    const { runStopped } = await runTui(args.prompt || '', options);
+    if (!runStopped) {
+      // The aborted turn didn't unwind in time; don't leave it running.
+      process.stderr.write(
+        'kodr: the running turn did not stop in time; exiting anyway\n',
+      );
+      process.exit(1);
+    }
     return;
   }
 

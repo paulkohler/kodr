@@ -63,6 +63,9 @@ import {
 // How long a first Ctrl-C waits for a confirming second press before standing
 // down. Overridable per session via options.quitConfirmMs.
 const QUIT_CONFIRM_MS = 3000;
+// How long quitting mid-run waits for the aborted run to unwind before giving
+// up on it. Overridable per session via options.quitStopTimeoutMs.
+const QUIT_STOP_TIMEOUT_MS = 3000;
 
 /**
  * TUI options: everything run() takes, plus TUI-only settings consumed here and
@@ -70,6 +73,7 @@ const QUIT_CONFIRM_MS = 3000;
  * injected only by the in-process driver test (test/tui-driver.test.mjs).
  * @typedef {import('./harness.mjs').RunOptions & {
  *   quitConfirmMs?: number,
+ *   quitStopTimeoutMs?: number,
  *   maxSuggestionRows?: number,
  *   wheelScrollLines?: number,
  *   arrowScrollLines?: number,
@@ -86,10 +90,11 @@ const QUIT_CONFIRM_MS = 3000;
  */
 
 /**
- * Run the interactive TUI. Resolves when the user quits.
+ * Run the interactive TUI. Resolves when the user quits, once a run that was
+ * active has unwound -- runStopped false if it didn't within quitStopTimeoutMs.
  * @param {string} firstPrompt - Initial prompt (may be empty)
  * @param {TuiOptions} options - The same options run() takes, plus approveCommands and quitConfirmMs
- * @returns {Promise<void>}
+ * @returns {Promise<{ runStopped: boolean }>}
  */
 export function runTui(firstPrompt, options) {
   // Cast back to the tty stream types: production passes process.stdin/stdout,
@@ -114,8 +119,15 @@ export function runTui(firstPrompt, options) {
   let detachInput = () => {};
   let approvalResolve = null;
   let cleaned = false;
+  /** @type {(result: { runStopped: boolean }) => void} */
   let resolveSession;
+  /** @type {Promise<{ runStopped: boolean }>} */
+  const sessionDone = new Promise((resolve) => {
+    resolveSession = resolve;
+  });
   let currentAbort = null;
+  // Settles when the active run has unwound; null while idle.
+  let runDone = null;
   let quitTimer = null;
   const quitConfirmMs = options.quitConfirmMs || QUIT_CONFIRM_MS;
 
@@ -213,6 +225,11 @@ export function runTui(firstPrompt, options) {
   async function startRun(prompt) {
     busy = true;
     currentAbort = new AbortController();
+    /** @type {(value?: unknown) => void} */
+    let settle = () => {};
+    runDone = new Promise((resolve) => {
+      settle = resolve;
+    });
     setRunning(state, true);
     echoPrompt(state, prompt);
     // Remember the task prompt for /retry (but not the /compact meta-command,
@@ -238,12 +255,17 @@ export function runTui(firstPrompt, options) {
       ticker = null;
       busy = false;
       currentAbort = null;
+      runDone = null;
+      settle();
       setRunning(state, false);
-      refreshSkills();
-      requestRender();
-      const queued = dequeue(state);
-      if (queued) {
-        startRun(queued);
+      // Quit mid-run: the run was aborted, and a queued follow-up is dropped.
+      if (!cleaned) {
+        refreshSkills();
+        requestRender();
+        const queued = dequeue(state);
+        if (queued) {
+          startRun(queued);
+        }
       }
     }
   }
@@ -591,6 +613,11 @@ export function runTui(firstPrompt, options) {
       approvalResolve = null;
       resolve({ approved: false });
     }
+    // Stop a running turn: kills a running command's process group and the
+    // model request (specs/cancel.yaml), so nothing carries on after exit.
+    if (currentAbort) {
+      currentAbort.abort();
+    }
     stdout.removeListener('resize', requestRender);
     if (stdin.isTTY) {
       stdin.setRawMode(false);
@@ -606,11 +633,22 @@ export function runTui(firstPrompt, options) {
     process.removeListener('unhandledRejection', onFatal);
   }
 
+  // Leave the screen and stop any run at once, then resolve once the aborted
+  // run has unwound (its run record written) or quitStopTimeoutMs passes.
   function quit() {
+    const running = runDone;
     cleanup();
-    if (resolveSession) {
-      resolveSession();
+    if (!running) {
+      resolveSession({ runStopped: true });
+      return;
     }
+    const timeoutMs = options.quitStopTimeoutMs || QUIT_STOP_TIMEOUT_MS;
+    settleWithin(running, timeoutMs).then((stopped) => {
+      if (stopped) {
+        stdout.write('kodr: stopped the running turn\n');
+      }
+      resolveSession({ runStopped: stopped });
+    });
   }
 
   function onTerm() {
@@ -660,8 +698,23 @@ export function runTui(firstPrompt, options) {
     submitLine(firstPrompt.trim());
   }
 
+  return sessionDone;
+}
+
+/**
+ * Whether a promise settles (either way) within ms.
+ * @param {Promise<unknown>} promise
+ * @param {number} ms
+ * @returns {Promise<boolean>}
+ */
+export function settleWithin(promise, ms) {
   return new Promise((resolve) => {
-    resolveSession = resolve;
+    const timer = setTimeout(() => resolve(false), ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    promise.then(done, done);
   });
 }
 

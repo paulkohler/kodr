@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import { runTui } from '../src/tui.mjs';
+import { runTui, settleWithin } from '../src/tui.mjs';
 import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
@@ -458,6 +458,72 @@ describe('tui driver (in-process)', () => {
       await rm(cwd, { recursive: true, force: true });
     }
   });
+  it('/exit during a run aborts the model request, prints that the turn stopped, and resolves without waiting for the model', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-exit-'));
+    let chats = 0;
+    let closed = false;
+    // A model that never answers: only an abort ends the request.
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"data":[{"id":"stub-loaded"}]}');
+        return;
+      }
+      if (req.url !== '/v1/chat/completions') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      chats += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.on('close', () => {
+        closed = true;
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('hello', {
+        provider: 'lmstudio',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        cwd,
+        promptHistoryMax: 0,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => chats === 1, 5000);
+      io.stdin.write('a follow-up\r');
+      await waitFor(() => io.frame().includes('queued'));
+      const started = Date.now();
+      io.stdin.write('/exit\r');
+      const result = await done;
+      assert.deepEqual(result, { runStopped: true });
+      assert.ok(Date.now() - started < 2000, 'did not wait for the model');
+      assert.ok(closed, 'the model request was aborted');
+      // Printed last, after leaving the alternate screen.
+      assert.ok(
+        io.raw().endsWith('\x1b[?1049lkodr: stopped the running turn\n'),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(chats, 1, 'the queued follow-up was dropped');
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('settleWithin reports whether a promise settled before the timeout', async () => {
+    assert.equal(await settleWithin(Promise.resolve(), 50), true);
+    assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);
+    assert.equal(await settleWithin(new Promise(() => {}), 10), false);
+  });
+
   it('a paste inserts without sending, and Enter then sends the whole text, recorded as one history entry', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-paste-'));
     /** @type {any[]} */
