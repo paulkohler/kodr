@@ -223,6 +223,59 @@ export function backspace(state) {
 }
 
 /**
+ * Delete the word before the cursor (Option+Delete, Ctrl+W): the blanks
+ * before it, then one run of word characters or of other non-blanks. A
+ * newline before the cursor is deleted alone, joining the lines.
+ * @param {TuiState} state
+ */
+export function deleteWordBack(state) {
+  const { input, cursor } = state;
+  if (input[cursor - 1] === '\n') {
+    deleteBackTo(state, cursor - 1);
+    return;
+  }
+  let start = cursor;
+  while (start > 0 && (input[start - 1] === ' ' || input[start - 1] === '\t')) {
+    start -= 1;
+  }
+  const kind = charKind(input[start - 1]);
+  while (start > 0 && kind !== 'blank' && charKind(input[start - 1]) === kind) {
+    start -= 1;
+  }
+  deleteBackTo(state, start);
+}
+
+// 'word' (letters, digits, _), 'blank' (whitespace or nothing), or 'other'.
+function charKind(ch) {
+  if (ch === undefined || /\s/.test(ch)) {
+    return 'blank';
+  }
+  if (/[\p{L}\p{N}_]/u.test(ch)) {
+    return 'word';
+  }
+  return 'other';
+}
+
+/**
+ * Delete from the start of the cursor's line to the cursor (Cmd+Delete,
+ * Ctrl+U). A newline before the cursor is deleted alone, joining the lines.
+ * @param {TuiState} state
+ */
+export function deleteToLineStart(state) {
+  const start = state.input.lastIndexOf('\n', state.cursor - 1) + 1;
+  if (start === state.cursor) {
+    deleteBackTo(state, Math.max(state.cursor - 1, 0));
+    return;
+  }
+  deleteBackTo(state, start);
+}
+
+function deleteBackTo(state, start) {
+  state.input = state.input.slice(0, start) + state.input.slice(state.cursor);
+  state.cursor = start;
+}
+
+/**
  * Move the cursor by delta, clamped to the input bounds.
  * @param {TuiState} state
  * @param {number} delta

@@ -35,7 +35,12 @@ export const NEWLINE_KEY = `${ESC}\r`;
 const MOD_SHIFT = 1;
 const MOD_ALT = 2;
 const MOD_CTRL = 4;
-const MOD_OTHER = 8 | 16 | 32; // super, hyper, meta: no legacy equivalent
+const MOD_SUPER = 8;
+const MOD_OTHER = MOD_SUPER | 16 | 32; // super, hyper, meta: no legacy equivalent
+// What Cmd+Backspace and Ctrl+Backspace become (specs/tui-line-editing.yaml):
+// Ctrl+U, delete to line start; Ctrl+W, delete word back.
+const CTRL_U = '\x15';
+const CTRL_W = '\x17';
 
 /**
  * Paste-size cap: option, then KODR_MAX_PASTE_CHARS, then the default.
@@ -70,26 +75,45 @@ export function cleanPaste(text) {
 
 /**
  * Legacy bytes for a modified key reported as (codepoint, modifiers), or ''
- * to drop it. Shift/Alt+Enter become NEWLINE_KEY.
+ * to drop it. Shift/Alt+Enter become NEWLINE_KEY; Cmd/Ctrl+Backspace become
+ * Ctrl+U/Ctrl+W.
  * @param {number} code
  * @param {number} reported - The modifier field (1 + bitmask), 1 when absent
  * @returns {string}
  */
 export function legacyKey(code, reported) {
   const mods = (reported - 1) & 0x3f;
+  if (code === 127) {
+    return backspaceKey(mods);
+  }
   if (mods & MOD_OTHER) {
     return '';
   }
   if (code === 13) {
     return enterKey(mods);
   }
-  if (code === 27 || code === 9 || code === 127) {
+  if (code === 27 || code === 9) {
     return withAlt(String.fromCharCode(code), mods);
   }
   if (code < 32 || (code >= 0xe000 && code <= 0xf8ff) || code > 0x10ffff) {
     return '';
   }
   return withAlt(printableKey(code, mods), mods);
+}
+
+// Cmd(Super)+Backspace deletes to line start, Ctrl+Backspace a word; Alt
+// keeps its ESC prefix (Option+Delete, a word too).
+function backspaceKey(mods) {
+  if (mods & (MOD_OTHER & ~MOD_SUPER)) {
+    return '';
+  }
+  if (mods & MOD_SUPER) {
+    return CTRL_U;
+  }
+  if (mods & MOD_CTRL) {
+    return CTRL_W;
+  }
+  return withAlt('\x7f', mods);
 }
 
 function enterKey(mods) {

@@ -204,6 +204,32 @@ describe('tui driver (in-process)', () => {
     await done;
   });
 
+  it('Option+Delete, Ctrl+W, Cmd+Delete, and Ctrl+U edit the input in the running TUI', async () => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    await waitFor(() => io.frame().includes('enter: send'));
+    // Option+Delete as ESC DEL and as kitty Alt+Backspace, then Ctrl+W.
+    io.stdin.write('/cost one two three four\x1b\x7f\x1b[127;3u\x17');
+    await waitFor(() => io.frame().includes('› /cost one '));
+    assert.ok(!io.frame().includes('two'), 'three words deleted');
+    // Cmd+Delete as kitty Super+Backspace clears the second line only.
+    io.stdin.write('\nabc');
+    await waitFor(() => io.frame().includes('abc'));
+    io.stdin.write('\x1b[127;9u');
+    await waitFor(() => !io.frame().includes('abc'));
+    assert.ok(io.frame().includes('› /cost one '), 'first line kept');
+    // Ctrl+U at the line start joins, then clears the first line.
+    io.stdin.write('\x15\x15x');
+    await waitFor(() => io.frame().includes('› x'));
+    assert.ok(!io.frame().includes('/cost one'));
+    io.stdin.write('\x03\x03');
+    await done;
+  });
+
   it('Up/Down arrows scroll the output pane without modifying the prompt', async () => {
     const io = makeIo();
     Object.assign(io.stdout, { rows: 14, columns: 80 });

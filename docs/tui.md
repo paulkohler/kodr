@@ -41,6 +41,16 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   both work everywhere. The input grows to 8 rows and then scrolls within
   itself; ← / →, Home / End, and Backspace work across lines. Pastes over
   200,000 characters are refused with a notice (`KODR_MAX_PASTE_CHARS`).
+- **Deleting words and lines.** **Option+Delete** (or **Ctrl+W**, or
+  Ctrl+Backspace) deletes the word before the cursor; `src/app.mjs` goes
+  `mjs`, then `.`, then `app`. **Cmd+Delete** (or **Ctrl+U**) deletes from the
+  start of the line to the cursor. At the start of a line either one joins it
+  to the line above, so repeated Cmd+Delete clears a multi-line input from the
+  bottom up. Cmd+Delete works where the terminal sends it as Ctrl+U or reports
+  it through the kitty keyboard protocol; if yours sends nothing, map
+  Cmd+Delete to send `\x15`. Option+Delete needs Option to act as Meta
+  ("Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2) unless the
+  terminal speaks the kitty protocol.
 - **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
   line, and pressing it again goes further back; **Ctrl+N** goes forward and
   finally returns what you were typing. Every line you submit (prompts and

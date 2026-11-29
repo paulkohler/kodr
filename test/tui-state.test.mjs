@@ -9,6 +9,8 @@ import {
   createTuiState,
   cursorEnd,
   cursorHome,
+  deleteToLineStart,
+  deleteWordBack,
   dequeue,
   enqueue,
   flushStream,
@@ -90,6 +92,67 @@ describe('tui-state', () => {
     backspace(state);
     assert.equal(state.input, 'onetwo');
     assert.equal(state.cursor, 3);
+  });
+
+  it('deleteWordBack deletes trailing blanks and then one run of word or punctuation characters', () => {
+    const state = createTuiState();
+    setInput(state, 'read src/app.mjs  ');
+    const steps = [];
+    for (let i = 0; i < 6; i += 1) {
+      deleteWordBack(state);
+      steps.push(state.input);
+    }
+    assert.deepEqual(steps, [
+      'read src/app.',
+      'read src/app',
+      'read src/',
+      'read src',
+      'read ',
+      '',
+    ]);
+    setInput(state, 'fix héllo_wörld2 now');
+    state.cursor = 16; // after "wörld2"
+    deleteWordBack(state);
+    assert.equal(state.input, 'fix  now');
+    assert.equal(state.cursor, 4);
+  });
+
+  it('deleteWordBack and deleteToLineStart delete just a newline when it is before the cursor', () => {
+    const state = createTuiState();
+    for (const remove of [deleteWordBack, deleteToLineStart]) {
+      setInput(state, 'one two\nthree');
+      state.cursor = 8; // start of "three"
+      remove(state);
+      assert.equal(state.input, 'one twothree');
+      assert.equal(state.cursor, 7);
+    }
+    setInput(state, 'one\n   ');
+    deleteWordBack(state);
+    assert.equal(state.input, 'one\n', 'blanks stop at the newline');
+  });
+
+  it('deleteToLineStart deletes from the start of the current line to the cursor and keeps the rest', () => {
+    const state = createTuiState();
+    setInput(state, 'keep\nfix the bug\nkeep');
+    state.cursor = 9; // after "fix "
+    deleteToLineStart(state);
+    assert.equal(state.input, 'keep\nthe bug\nkeep');
+    assert.equal(state.cursor, 5);
+    setInput(state, 'one\ntwo');
+    deleteToLineStart(state);
+    deleteToLineStart(state);
+    deleteToLineStart(state);
+    assert.equal(state.input, '', 'repeating clears upwards');
+  });
+
+  it('both deletions are no-ops at the start of the input', () => {
+    const state = createTuiState();
+    setInput(state, 'abc');
+    state.cursor = 0;
+    deleteWordBack(state);
+    deleteToLineStart(state);
+    assert.equal(state.input, 'abc');
+    assert.equal(state.cursor, 0);
   });
 
   it('Home/End move to the start/end of the current line, not the whole input', () => {

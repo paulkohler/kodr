@@ -122,7 +122,8 @@ constraints:
   - >
     Input is handled in raw keypress mode (readline.emitKeypressEvents), not
     readline line-mode. The TUI owns the input buffer and cursor: printable
-    insert, backspace, left/right/home/end, Enter to submit, and Tab to complete
+    insert, backspace, word and line deletion (specs/tui-line-editing.yaml),
+    left/right/home/end, Enter to submit, and Tab to complete
     a partially-typed slash command (see specs/tui-slash-commands.yaml).
   - >
     stdin/stdout default to the process streams but are injectable

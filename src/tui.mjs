@@ -42,6 +42,8 @@ import {
   createTuiState,
   cursorEnd,
   cursorHome,
+  deleteToLineStart,
+  deleteWordBack,
   dequeue,
   enqueue,
   historyNext,
@@ -536,6 +538,10 @@ export function runTui(firstPrompt, options) {
   function handleEditKey(str, key) {
     if (key.name === 'tab') {
       completeInput();
+    } else if (isWordDeleteKey(key)) {
+      deleteWordBack(state);
+    } else if (key.ctrl && key.name === 'u') {
+      deleteToLineStart(state);
     } else if (key.name === 'backspace') {
       backspace(state);
     } else if (key.name === 'left') {
@@ -664,6 +670,14 @@ export function runTui(firstPrompt, options) {
 function isNewlineKey(key) {
   return (
     (key.name === 'return' && (key.meta || key.shift)) || key.name === 'enter'
+  );
+}
+
+// Option/Alt+Backspace (readline: backspace with meta) or Ctrl+W
+// (specs/tui-line-editing.yaml).
+function isWordDeleteKey(key) {
+  return (
+    (key.name === 'backspace' && key.meta) || (key.ctrl && key.name === 'w')
   );
 }
 

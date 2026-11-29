@@ -115,7 +115,8 @@ constraints:
   - >
     Out of scope for this version: collapsing a large paste into a
     `[pasted N lines]` placeholder, vertical cursor movement, and
-    Ctrl+A/E/U/K/W editing keys.
+    Ctrl+A/E/K editing keys. Word and line deletion (Ctrl+W/U,
+    Option/Cmd+Delete) are specs/tui-line-editing.yaml.
 
 tests:
   unit:

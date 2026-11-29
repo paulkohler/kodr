@@ -184,6 +184,13 @@ describe('TUI paste and modified-key input', () => {
     assert.equal(legacyKey(127, 1), '\x7f');
   });
 
+  it('kitty Super+Backspace, Ctrl+Backspace, and Alt+Backspace translate to Ctrl+U, Ctrl+W, and ESC DEL', () => {
+    const io = keyCapture();
+    io.decoder.write('\x1b[127;9u\x1b[127;5u\x1b[127;3u\x1b[127;17u');
+    assert.equal(io.text(), '\x15\x17\x1b\x7f', 'hyper+Backspace is dropped');
+    assert.equal(legacyKey(127, 10), '\x15', 'Shift+Cmd+Backspace too');
+  });
+
   it('an unknown CSI-u key is dropped rather than typed', () => {
     const io = keyCapture();
     // A kitty private-use key (keypad), a super-modified key, and a control

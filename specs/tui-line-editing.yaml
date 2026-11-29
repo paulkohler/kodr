@@ -1,0 +1,66 @@
+name: tui-line-editing
+status: implemented
+
+description: >
+  Word and line deletion in the TUI's input area, so a mistyped word or line
+  doesn't need Backspace held down. macOS users reach for Option+Delete
+  (delete the word before the cursor) and Cmd+Delete (delete to the start of
+  the line), as in other text fields and in other coding TUIs; readline-style
+  users reach for Ctrl+W and Ctrl+U, which are the same two edits.
+
+  A terminal never sends Cmd itself in its legacy encoding; Cmd+Delete
+  reaches the TUI only because many macOS terminals send Ctrl+U for it, or,
+  with the kitty keyboard protocol on (specs/tui-multiline-input.yaml), as a
+  super-modified Backspace. Option+Delete arrives as ESC DEL when Option acts
+  as Meta, or as an Alt-modified Backspace under the kitty protocol. Which
+  terminals send what is to be checked by hand; the unit tests prove the
+  decoding, not the terminals.
+
+constraints:
+  - >
+    Delete word back -- Option/Alt+Backspace (ESC DEL, ESC BS, kitty
+    `ESC[127;3u`), Ctrl+Backspace (kitty `ESC[127;5u`, the Windows/Linux
+    convention), and Ctrl+W -- deletes the spaces and tabs before the cursor,
+    then the run of characters before them of the same kind: word characters
+    (letters, digits, `_`) or other non-blank characters. So `src/app.mjs`
+    deletes `mjs`, then `.`, then `app`. One rule for all three keys, rather
+    than readline's two (Ctrl+W to the previous space, Meta+Backspace to the
+    previous word character), which nobody remembers.
+  - >
+    Delete to line start -- Cmd+Backspace (sent by the terminal as Ctrl+U, or
+    kitty `ESC[127;9u`) and Ctrl+U -- deletes from the start of the cursor's
+    line to the cursor, leaving the rest of the line. In a single-line input
+    with the cursor at the end, that clears the whole input.
+  - >
+    Neither deletion crosses a line on its own: if the character before the
+    cursor is a newline, either key deletes just that newline, joining the
+    line to the one before -- the same as Backspace there. Pressing it again
+    carries on into the line above, so repeated Cmd+Delete clears a
+    multi-line input from the bottom up.
+  - >
+    At the start of the input both are no-ops. During an approval prompt
+    they are ignored, like every key other than y/n.
+  - >
+    The input filter (src/tui-input.mjs) translates the kitty-protocol forms
+    to the legacy bytes readline already decodes: Super+Backspace to Ctrl+U
+    (`\x15`), Ctrl+Backspace to Ctrl+W (`\x17`), and Alt+Backspace to ESC DEL.
+    Other super-modified keys are still dropped.
+  - >
+    Out of scope: forward deletion (Ctrl+K, Option+Fn+Delete), word-wise
+    cursor movement (Option+Left/Right), and a kill ring / yank (Ctrl+Y).
+
+tests:
+  unit:
+    - deleteWordBack deletes trailing blanks and then one run of word or punctuation characters
+    - deleteWordBack and deleteToLineStart delete just a newline when it is before the cursor
+    - deleteToLineStart deletes from the start of the current line to the cursor and keeps the rest
+    - both deletions are no-ops at the start of the input
+    - kitty Super+Backspace, Ctrl+Backspace, and Alt+Backspace translate to Ctrl+U, Ctrl+W, and ESC DEL
+    - Option+Delete, Ctrl+W, Cmd+Delete, and Ctrl+U edit the input in the running TUI
+
+deliverables:
+  - deleteWordBack and deleteToLineStart in src/tui-state.mjs
+  - Backspace translation in src/tui-input.mjs
+  - key handling in src/tui.mjs
+  - tests in test/tui-state.test.mjs, test/tui-input.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md
