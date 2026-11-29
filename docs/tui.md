@@ -30,6 +30,14 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   returns to live output. Reaching the bottom also resumes following. New
   output holds your reading position, with a count of lines below in the
   separator. The input, status, and command approvals stay visible.
+- **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
+  line, and pressing it again goes further back; **Ctrl+N** goes forward and
+  finally returns what you were typing. Every line you submit (prompts and
+  slash commands) is saved per directory in `.kodr/prompt-history.json` with
+  its date, so it carries over to the next session. ↑ / ↓ stay as scrolling,
+  since the mouse wheel arrives as those keys. `--no-save` keeps history to the
+  current session; `KODR_PROMPT_HISTORY_MAX` sets how many entries are kept
+  (default 1000, `0` turns it off).
 - **Optional command approval.** Add `--approve-commands` and the TUI asks
   for `y/N` before each `run_command`; deny one and the model gets an error
   result instead of the command running.

@@ -13,6 +13,7 @@
 import { runDoctorChecks } from './doctor.mjs';
 import { formatDoctorReport, formatNotice } from './format.mjs';
 import { run } from './harness.mjs';
+import { openPromptHistory, recordPrompt } from './prompt-history.mjs';
 import { resolveProviderName } from './provider.mjs';
 import { runShell } from './shell.mjs';
 import { discoverSkills } from './skills.mjs';
@@ -38,9 +39,12 @@ import {
   cursorHome,
   dequeue,
   enqueue,
+  historyNext,
+  historyPrev,
   insertChar,
   moveCursor,
   pushLine,
+  resetHistoryNav,
   setApproval,
   setInput,
   setQuitPending,
@@ -66,6 +70,8 @@ const QUIT_CONFIRM_MS = 3000;
  *   mouse?: boolean,
  *   mouseEscapeTimeoutMs?: number,
  *   maxMouseSequenceLength?: number,
+ *   promptHistoryMax?: number,
+ *   promptHistoryMaxChars?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -103,6 +109,21 @@ export function runTui(firstPrompt, options) {
   let currentAbort = null;
   let quitTimer = null;
   const quitConfirmMs = options.quitConfirmMs || QUIT_CONFIRM_MS;
+
+  // Submitted lines, per workspace (specs/tui-prompt-history.yaml). Loaded
+  // before the first prompt can be submitted; a bad file is one notice.
+  const promptHistory = openPromptHistory({
+    cwd: options.cwd || '.',
+    maxEntries: options.promptHistoryMax,
+    maxChars: options.promptHistoryMaxChars,
+    noSave: options.noSave,
+  });
+  let historyWarned = false;
+  state.history = promptHistory.store.entries.map((entry) => entry.text);
+  if (promptHistory.error) {
+    historyWarned = true;
+    pushLine(state, formatNotice(promptHistory.error));
+  }
 
   // Live per-session config the slash commands read and mutate (see
   // specs/tui-slash-commands.yaml). buildRunOptions() reads the mutable fields
@@ -292,8 +313,13 @@ export function runTui(firstPrompt, options) {
       handleApprovalKey(str, key);
       return;
     }
+    if (key.ctrl && (key.name === 'p' || key.name === 'n')) {
+      recallHistory(key.name);
+      return;
+    }
     if (key.name === 'return' || key.name === 'enter') {
       const text = takeInput(state).trim();
+      resetHistoryNav(state);
       requestRender();
       if (text) {
         submitLine(text);
@@ -301,6 +327,34 @@ export function runTui(firstPrompt, options) {
       return;
     }
     handleEditKey(str, key);
+  }
+
+  function recallHistory(name) {
+    let changed = false;
+    if (name === 'p') {
+      changed = historyPrev(state);
+    } else {
+      changed = historyNext(state);
+    }
+    if (changed) {
+      requestRender();
+    }
+  }
+
+  // Record a submission; a failed save is reported once per session.
+  function rememberLine(text) {
+    const { recorded, saved } = recordPrompt(promptHistory.store, text);
+    if (!recorded) {
+      return;
+    }
+    state.history = promptHistory.store.entries.map((entry) => entry.text);
+    saved.then((error) => {
+      if (error && !historyWarned) {
+        historyWarned = true;
+        pushLine(state, formatNotice(error));
+        requestRender();
+      }
+    });
   }
 
   function scroll(delta) {
@@ -338,6 +392,7 @@ export function runTui(firstPrompt, options) {
   // acts on the session, not the model); anything else is a prompt for the
   // model -- including an unknown /word, which is never swallowed.
   function submitLine(text) {
+    rememberLine(text);
     const outcome = dispatchCommand(text, state, session);
     if (!outcome.handled) {
       submit(text);

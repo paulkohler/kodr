@@ -334,7 +334,7 @@ function hintLines(state, cols, maxRows) {
     return suggestionRows(matches, cols, maxRows);
   }
   return [
-    `${DIM}enter: send · wheel/pgup: scroll · /help: commands · ctrl-c: quit${RESET}`,
+    `${DIM}enter: send · ctrl-p: history · wheel/pgup: scroll · /help: commands · ctrl-c: quit${RESET}`,
   ];
 }
 

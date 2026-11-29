@@ -1,0 +1,140 @@
+name: tui-prompt-history
+status: implemented
+
+description: >
+  The TUI (specs/tui.yaml) remembers what you submitted and lets you recall it
+  into the input line, the way a shell does. Without it, re-running a prompt or
+  a skill with a slightly different argument means retyping it, and every new
+  TUI session in a project starts with no memory of the last one.
+
+  History is scoped to the workspace: one file per directory at
+  `.kodr/prompt-history.json`, next to the run transcripts kodr already keeps
+  in `.kodr/runs/`. Each entry is the submitted text plus when it was
+  submitted. Ctrl+P steps back to older entries and Ctrl+N forward to newer
+  ones, ending on whatever you had half-typed before you started.
+
+  Up/Down are deliberately left alone. In the alternate screen the mouse wheel
+  reaches the TUI as Up/Down arrow keys (alternate-scroll mode, and iTerm2 does
+  it by default regardless), and a wheel tick is indistinguishable from an
+  arrow press. Binding history to Up/Down would make the wheel flick through
+  old prompts instead of scrolling the output, unless mouse capture is on --
+  the mode that breaks copy/paste. Ctrl+P/Ctrl+N is the readline/emacs
+  convention, and costs nothing that works today.
+
+inputs:
+  cwd:
+    type: string
+    required: true
+    description: Workspace directory; history lives at <cwd>/.kodr/prompt-history.json
+  maxEntries:
+    type: number
+    required: false
+    description: >
+      Entries kept on disk, oldest dropped first. options.promptHistoryMax or
+      KODR_PROMPT_HISTORY_MAX; default 1000. 0 turns history off (no file is
+      read or written, Ctrl+P/N do nothing).
+  noSave:
+    type: boolean
+    required: false
+    description: >
+      --no-save. History is still loaded and recalled, and the session's own
+      submissions are recallable, but nothing is written to disk.
+
+outputs:
+  file:
+    type: object
+    description: >
+      `.kodr/prompt-history.json`, pretty-printed JSON, oldest first:
+      { "version": 1, "entries": [ { "text": "fix the failing test",
+      "at": "2026-11-29T10:15:02.114Z" }, ... ] }. text is the submitted line
+      exactly as sent (trimmed); at is an ISO-8601 UTC timestamp.
+
+constraints:
+  - >
+    Every submitted line is recorded: prompts, follow-ups queued while a run
+    is busy, and slash commands (re-running `/some-skill src/app.mjs` with a
+    new argument is a main use). Approval keypresses (y/n) are not
+    submissions and are never recorded. Empty or whitespace-only input is
+    never recorded.
+  - >
+    Repeats are stored like any other submission, each with its own `at`,
+    adjacent or not. The file is a log of what was sent and when; collapsing
+    repeats would lose that a prompt was run again (and when).
+  - >
+    The file is read once when the TUI starts. Each submission appends in
+    memory and then saves: re-read the file, append the new entry, trim to
+    maxEntries, write to a temp file in `.kodr/`, and rename it over the
+    original. The re-read stops two TUIs in the same directory from
+    overwriting each other's entries; the rename stops a crash mid-write
+    from leaving a truncated file.
+  - >
+    `.kodr/` is created if missing. A missing history file is an empty
+    history, not an error.
+  - >
+    History failures never take down the TUI or block a submission. A file
+    that can't be read or parsed, or isn't the expected shape, gives one
+    notice in scrollback and an empty history for the session. Nothing is
+    written to disk for the rest of that session, so a hand-edited or
+    corrupted file is never silently replaced. A failed write gives one
+    notice; recall keeps working from memory.
+  - >
+    On load, entries without a string `text` are dropped; an entry with a
+    missing or invalid `at` keeps its text. Lines over a size cap (default
+    20,000 characters; options.promptHistoryMaxChars overrides) are not
+    recorded, so a large paste doesn't bloat the file.
+  - >
+    Ctrl+P replaces the input line with the next older entry; Ctrl+N with the
+    next newer one. The first Ctrl+P saves whatever is in the input line as a
+    draft. Ctrl+N past the newest entry restores that draft. Ctrl+P at the
+    oldest entry and Ctrl+N at the draft do nothing; there is no wrap-around.
+    The cursor goes to the end of the recalled line.
+  - >
+    A recalled line is ordinary input: editing it changes the input line, not
+    the stored entry, and submitting it records the edited text as a new
+    entry. Submitting, or /clear, ends navigation and drops the draft, so the
+    next Ctrl+P starts again from the newest entry.
+  - >
+    Recall never moves the output pane's scroll position, and Up/Down,
+    Shift+Up/Down, the wheel, and Page Up/Down keep scrolling exactly as
+    specs/tui.yaml describes. Ctrl+P/N do nothing while an approval prompt
+    is showing, so a recalled line can't land in the y/n answer.
+  - >
+    The static hint row mentions the binding (`ctrl-p: history`) so it can
+    be found without reading the docs.
+  - >
+    The history file holds what you typed, so anything sensitive you typed
+    is in it. That's the same exposure `.kodr/runs/` transcripts already
+    have, and `.kodr/` is meant to stay out of version control. Ctrl+R-style
+    search is out of scope for this spec.
+
+tests:
+  unit:
+    - loading a missing history file gives an empty history
+    - loading a valid file returns entries oldest first, dropping entries without string text
+    - a corrupt or wrong-shape file loads as empty, reports an error, and disables saving for the session
+    - recording appends text with an ISO timestamp and saves it to .kodr/prompt-history.json
+    - recording a line identical to the newest entry stores it again with its own date
+    - recording empty or whitespace-only text, or text over the size cap, records nothing
+    - saving trims to maxEntries, dropping the oldest
+    - saving re-reads the file, so entries another session added meanwhile are kept
+    - noSave keeps recall working in memory but writes nothing
+    - maxEntries 0 reads and writes nothing
+    - Ctrl+P recalls the newest entry and saves the current input as a draft
+    - repeated Ctrl+P walks to older entries and stops at the oldest
+    - Ctrl+N walks back to newer entries and restores the draft past the newest
+    - Ctrl+N with no navigation in progress does nothing
+    - submitting a recalled line records it again, and the TUI saves it to the workspace file
+    - editing a recalled line leaves the stored entry alone, and resetting navigation starts again from the newest
+    - Ctrl+P with an empty history does nothing
+    - promptHistoryMax takes the option, then KODR_PROMPT_HISTORY_MAX, then the default
+    - a bad history file is reported and left untouched
+    - Ctrl+P/N are ignored while an approval prompt is showing
+    - Up/Down still scroll the output pane and never change the input line
+    - the static hint mentions ctrl-p history
+
+deliverables:
+  - src/prompt-history.mjs (load / record / save against .kodr/prompt-history.json)
+  - navigation state and helpers in src/tui-state.mjs (historyIndex, draft)
+  - Ctrl+P/N wiring and record-on-submit in src/tui.mjs
+  - test/prompt-history.test.mjs, plus navigation tests in test/tui-state.test.mjs
+  - docs/tui.md key reference, and the hint row in src/tui-render.mjs

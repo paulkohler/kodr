@@ -83,7 +83,9 @@ constraints:
     in the alternate screen the terminal turns wheel motion into Up/Down
     arrow keys, and Up/Down scroll the output pane one display row each
     (options.arrowScrollLines overrides). The prompt is single-line, so the
-    vertical arrows had no editing job to lose.
+    vertical arrows had no editing job to lose. That is also why prompt
+    history recalls with Ctrl+P/Ctrl+N rather than Up/Down
+    (specs/tui-prompt-history.yaml).
   - >
     `/mouse` (specs/tui-slash-commands.yaml) toggles mouse capture for the
     session, and options.mouse starts with it on. While captured, vertical

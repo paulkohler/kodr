@@ -10,6 +10,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -80,7 +81,14 @@ function waitFor(predicate, timeoutMs = 2000) {
   });
 }
 
-const baseOptions = { provider: 'lmstudio', model: 'test-model', cwd: '.' };
+// History off: these tests run in the repo, and submitting /help would
+// otherwise write .kodr/prompt-history.json there.
+const baseOptions = {
+  provider: 'lmstudio',
+  model: 'test-model',
+  cwd: '.',
+  promptHistoryMax: 0,
+};
 
 describe('tui driver (in-process)', () => {
   it('scrolls with the wheel and keyboard without changing the draft, then restores mouse modes', async (t) => {
@@ -139,7 +147,7 @@ describe('tui driver (in-process)', () => {
           `
         import { PassThrough } from 'node:stream';
         import { runTui } from './src/tui.mjs';
-        runTui('/help', { stdin: new PassThrough(), stdout: process.stdout, mouse: true });
+        runTui('/help', { stdin: new PassThrough(), stdout: process.stdout, mouse: true, promptHistoryMax: 0 });
         ${action};
       `,
         ],
@@ -250,6 +258,63 @@ describe('tui driver (in-process)', () => {
     await done;
   });
 
+  it('Ctrl+P/N recall saved prompts into the input line, and submissions are recorded', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-history-'));
+    try {
+      await mkdir(join(cwd, '.kodr'));
+      const file = join(cwd, '.kodr', 'prompt-history.json');
+      await writeFile(
+        file,
+        JSON.stringify({
+          version: 1,
+          entries: [
+            { text: 'older prompt', at: '2026-11-28T09:00:00.000Z' },
+            { text: '/help', at: '2026-11-28T09:05:00.000Z' },
+          ],
+        }),
+      );
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        promptHistoryMax: undefined,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+
+      io.stdin.write('half typed');
+      io.stdin.write('\x10'); // Ctrl+P
+      await waitFor(() => io.frame().includes('› /help'));
+      io.stdin.write('\x10');
+      await waitFor(() => io.frame().includes('› older prompt'));
+      io.stdin.write('\x0e'); // Ctrl+N
+      await waitFor(() => io.frame().includes('› /help'));
+      io.stdin.write('\x0e');
+      await waitFor(() => io.frame().includes('› half typed'));
+
+      // Up still scrolls and leaves the input alone.
+      io.stdin.write('\x1b[A');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.match(io.frame(), /› half typed/);
+
+      // Submitting a recalled line records it again (repeats are kept).
+      io.stdin.write('\x7f'.repeat('half typed'.length));
+      io.stdin.write('\x10\r'); // Ctrl+P recalls /help, Enter submits it
+      const entries = () =>
+        JSON.parse(readFileSync(file, 'utf8')).entries.map((e) => e.text);
+      await waitFor(() => entries().length === 3);
+      assert.deepEqual(entries(), ['older prompt', '/help', '/help']);
+      const latest = JSON.parse(readFileSync(file, 'utf8')).entries[2];
+      assert.ok(!Number.isNaN(Date.parse(latest.at)));
+
+      io.stdin.write('\x03\x03');
+      await done;
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('the TUI refreshes state.skills from the workspace at startup', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-skills-'));
     try {
@@ -322,12 +387,73 @@ describe('tui driver (in-process)', () => {
         provider: 'lmstudio',
         baseUrl: `http://127.0.0.1:${port}/v1`,
         cwd,
+        promptHistoryMax: 0,
         stdin: io.stdin,
         stdout: io.stdout,
       });
       await waitFor(() => io.text().includes('all done'), 5000);
       assert.equal(bodies[0].model, 'stub-loaded', 'resolved, not "model"');
       await waitFor(() => io.frame().includes('stub-loaded'));
+      io.stdin.write('/quit\r');
+      await done;
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+  it('Ctrl+P/N are ignored while an approval prompt is showing', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-history-approval-'));
+    let calls = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"data":[{"id":"stub-loaded"}]}');
+        return;
+      }
+      if (req.url !== '/v1/chat/completions') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      req.resume();
+      req.on('end', () => {
+        calls += 1;
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        if (calls === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\\"command\\":\\"echo hi\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      });
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('hello', {
+        provider: 'lmstudio',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        cwd,
+        approveCommands: true,
+        noSave: true,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('run command:'), 5000);
+      io.stdin.write('\x10\x10\x0e'); // Ctrl+P, Ctrl+P, Ctrl+N
+      io.stdin.write('n'); // deny; the recalled line must not have landed
+      await waitFor(() => io.text().includes('all done'), 5000);
+      await waitFor(() => !io.frame().includes('run command:'));
+      // The input line (just above the hint) is still empty.
+      assert.match(io.frame(), /─›\s+enter: send/, 'input line untouched');
       io.stdin.write('/quit\r');
       await done;
     } finally {

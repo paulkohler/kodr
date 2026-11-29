@@ -12,10 +12,13 @@ import {
   dequeue,
   enqueue,
   flushStream,
+  historyNext,
+  historyPrev,
   insertChar,
   moveCursor,
   noteOnce,
   pushLine,
+  resetHistoryNav,
   setApproval,
   setInput,
   setPhase,
@@ -68,6 +71,72 @@ describe('tui-state', () => {
     assert.equal(state.running, false);
     assert.equal(state.runStartedAt, null);
     assert.equal(state.status, 'idle');
+  });
+
+  it('Ctrl+P recalls the newest entry and saves the current input as a draft', () => {
+    const state = createTuiState();
+    state.history = ['first', 'second'];
+    setInput(state, 'half typed');
+    assert.equal(historyPrev(state), true);
+    assert.equal(state.input, 'second');
+    assert.equal(state.cursor, 'second'.length, 'cursor at the end');
+    assert.equal(state.historyDraft, 'half typed');
+  });
+
+  it('repeated Ctrl+P walks to older entries and stops at the oldest', () => {
+    const state = createTuiState();
+    state.history = ['first', 'second'];
+    historyPrev(state);
+    historyPrev(state);
+    assert.equal(state.input, 'first');
+    assert.equal(historyPrev(state), false, 'no wrap-around');
+    assert.equal(state.input, 'first');
+  });
+
+  it('Ctrl+N walks back to newer entries and restores the draft past the newest', () => {
+    const state = createTuiState();
+    state.history = ['first', 'second'];
+    setInput(state, 'draft');
+    historyPrev(state);
+    historyPrev(state);
+    assert.equal(historyNext(state), true);
+    assert.equal(state.input, 'second');
+    assert.equal(historyNext(state), true);
+    assert.equal(state.input, 'draft');
+    assert.equal(state.historyIndex, null);
+    assert.equal(historyNext(state), false, 'stops at the draft');
+  });
+
+  it('Ctrl+N with no navigation in progress does nothing', () => {
+    const state = createTuiState();
+    state.history = ['first'];
+    setInput(state, 'typing');
+    assert.equal(historyNext(state), false);
+    assert.equal(state.input, 'typing');
+  });
+
+  it('Ctrl+P with an empty history does nothing', () => {
+    const state = createTuiState();
+    setInput(state, 'typing');
+    assert.equal(historyPrev(state), false);
+    assert.equal(state.input, 'typing');
+    assert.equal(state.historyIndex, null);
+  });
+
+  it('editing a recalled line leaves the entry alone, and resetHistoryNav starts over', () => {
+    const state = createTuiState();
+    state.history = ['first', 'second'];
+    historyPrev(state);
+    insertChar(state, '!');
+    assert.equal(state.input, 'second!');
+    assert.deepEqual(state.history, ['first', 'second']);
+    resetHistoryNav(state);
+    historyPrev(state);
+    assert.equal(
+      state.input,
+      'second',
+      'the next Ctrl+P starts from the newest',
+    );
   });
 
   it('applyUsage sets tokens to the last call and adds cost from a summary', () => {

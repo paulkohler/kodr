@@ -28,6 +28,9 @@
  * @property {boolean} quitPending
  * @property {string[]} skills - Workspace skill names, for /help and autocomplete
  * @property {number} maxSuggestionRows - Rows the slash-command suggestions may wrap onto
+ * @property {string[]} history - Submitted lines, oldest first, for Ctrl+P/N recall
+ * @property {number|null} historyIndex - The recalled entry, or null while editing the draft
+ * @property {string} historyDraft - The input as it was before the first Ctrl+P
  */
 
 /** Default cap on the rows slash-command suggestions may wrap onto. */
@@ -69,6 +72,10 @@ export function createTuiState(init = {}) {
     // (specs/tui-slash-commands.yaml); suggested after the built-ins.
     skills: [],
     maxSuggestionRows: init.maxSuggestionRows || DEFAULT_MAX_SUGGESTION_ROWS,
+    // Prompt history recall (specs/tui-prompt-history.yaml).
+    history: [],
+    historyIndex: null,
+    historyDraft: '',
   };
 }
 
@@ -226,6 +233,58 @@ export function cursorEnd(state) {
 export function setInput(state, value) {
   state.input = value;
   state.cursor = value.length;
+}
+
+/**
+ * Ctrl+P: replace the input with the next older history entry. The first
+ * press keeps the current input as the draft. Stops at the oldest entry.
+ * @param {TuiState} state
+ * @returns {boolean} Whether the input changed
+ */
+export function historyPrev(state) {
+  if (state.history.length === 0) {
+    return false;
+  }
+  if (state.historyIndex === null) {
+    state.historyDraft = state.input;
+    state.historyIndex = state.history.length - 1;
+  } else if (state.historyIndex > 0) {
+    state.historyIndex -= 1;
+  } else {
+    return false;
+  }
+  setInput(state, state.history[state.historyIndex]);
+  return true;
+}
+
+/**
+ * Ctrl+N: replace the input with the next newer history entry, and past the
+ * newest, restore the draft. Does nothing when not navigating.
+ * @param {TuiState} state
+ * @returns {boolean} Whether the input changed
+ */
+export function historyNext(state) {
+  if (state.historyIndex === null) {
+    return false;
+  }
+  if (state.historyIndex < state.history.length - 1) {
+    state.historyIndex += 1;
+    setInput(state, state.history[state.historyIndex]);
+    return true;
+  }
+  const draft = state.historyDraft;
+  resetHistoryNav(state);
+  setInput(state, draft);
+  return true;
+}
+
+/**
+ * End history navigation and drop the draft (on submit).
+ * @param {TuiState} state
+ */
+export function resetHistoryNav(state) {
+  state.historyIndex = null;
+  state.historyDraft = '';
 }
 
 /**

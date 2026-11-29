@@ -110,6 +110,12 @@ describe('renderFrame', () => {
     assert.ok(frame.includes('enter: send'), 'shows the hint line');
   });
 
+  it('the static hint mentions ctrl-p history', () => {
+    const state = createTuiState();
+    const frame = renderFrame(state, { rows: 10, cols: 100 }, 0);
+    assert.ok(frame.includes('ctrl-p: history'));
+  });
+
   it('shows the reverse-video caret at the input cursor position', () => {
     const state = createTuiState();
     const frame = renderFrame(state, size, 0);
