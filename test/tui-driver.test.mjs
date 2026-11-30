@@ -393,6 +393,57 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('Ctrl+R in the running TUI finds an old prompt, Enter puts it in the input without sending, and Esc restores the draft', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-search-'));
+    try {
+      await mkdir(join(cwd, '.kodr'));
+      await writeFile(
+        join(cwd, '.kodr', 'prompt-history.json'),
+        JSON.stringify({
+          version: 1,
+          entries: [
+            {
+              text: 'explain the deploy script',
+              at: '2026-11-20T09:00:00.000Z',
+            },
+            { text: 'run the tests', at: '2026-11-28T09:05:00.000Z' },
+          ],
+        }),
+      );
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        promptHistoryMax: undefined,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('my draft\x12'); // Ctrl+R
+      await waitFor(() => io.frame().includes('search:  · ctrl-r: older'));
+      assert.match(io.frame(), /› run the tests/);
+      io.stdin.write('DEP');
+      await waitFor(() => io.frame().includes('› explain the deploy script'));
+      io.stdin.write('\x1b'); // Esc: back to the draft, nothing stopped
+      await waitFor(() => io.frame().includes('› my draft'));
+      assert.match(io.frame(), /enter: send/);
+
+      io.stdin.write('\x12dep\r');
+      await waitFor(
+        () =>
+          io.frame().includes('› explain the deploy script') &&
+          io.frame().includes('enter: send'),
+      );
+      // In the input only: nothing was sent, so it isn't echoed above.
+      const shown = io.frame().match(/explain the deploy script/g) || [];
+      assert.equal(shown.length, 1);
+      io.stdin.write('\x03\x03');
+      await done;
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('the TUI refreshes state.skills from the workspace at startup', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-skills-'));
     try {

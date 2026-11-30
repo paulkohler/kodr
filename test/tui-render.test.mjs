@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseLsFiles } from '../src/mentions.mjs';
+import { searchType, startHistorySearch } from '../src/tui-history-search.mjs';
 import {
   contextMeter,
   displayWidth,
@@ -332,6 +333,25 @@ describe('renderFrame', () => {
       frameRows(renderFrame(state, { rows: 20, cols: 120 }, 0)).at(-1),
       /^!! private shell command/,
     );
+  });
+
+  it('the hint row shows the search query, and no match in yellow', () => {
+    const state = createTuiState();
+    state.history = ['run the tests'];
+    startHistorySearch(state);
+    searchType(state, 'tes');
+    const wide = { rows: 20, cols: 120 };
+    assert.equal(
+      frameRows(renderFrame(state, wide, 0)).at(-1),
+      'search: tes · ctrl-r: older · enter: edit · esc: cancel',
+    );
+    searchType(state, 'x');
+    const frame = renderFrame(state, wide, 0);
+    assert.equal(
+      frameRows(frame).at(-1),
+      'search: tesx · no match · esc: cancel',
+    );
+    assert.ok(frame.includes(`${YELLOW}search: tesx · no match`));
   });
 
   it('the hint row shows esc: stop while a run is active', () => {

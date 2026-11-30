@@ -37,6 +37,7 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {string[]} history - Submitted lines, oldest first, for Ctrl+P/N recall
  * @property {number|null} historyIndex - The recalled entry, or null while editing the draft
  * @property {string} historyDraft - The input as it was before the first Ctrl+P
+ * @property {import('./tui-history-search.mjs').HistorySearch|null} search - A Ctrl+R search in progress
  */
 
 /** Default cap on the rows slash-command suggestions may wrap onto. */
@@ -94,6 +95,8 @@ export function createTuiState(init = {}) {
     history: [],
     historyIndex: null,
     historyDraft: '',
+    // Ctrl+R search (specs/tui-history-search.yaml); null when not searching.
+    search: null,
   };
 }
 

@@ -88,6 +88,10 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   since the mouse wheel arrives as those keys. `--no-save` keeps history to the
   current session; `KODR_PROMPT_HISTORY_MAX` sets how many entries are kept
   (default 1000, `0` turns it off).
+- **History search.** **Ctrl+R** searches that history: type part of an old
+  prompt and the newest one containing it fills the input; **Ctrl+R** again
+  goes further back. **Enter** keeps it in the input to edit (a second Enter
+  sends), **Esc** puts back what you were typing.
 - **Optional command approval.** Add `--approve-commands` and the TUI asks
   for `y/N` before each `run_command`; deny one and the model gets an error
   result instead of the command running.

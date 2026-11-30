@@ -1,0 +1,62 @@
+name: tui-history-search
+status: implemented
+
+description: >
+  Ctrl+R searches prompt history (specs/tui-prompt-history.yaml) by text: type
+  part of an old prompt and the newest one containing it is put in the input.
+  Ctrl+P walks back one entry at a time, which stops being useful once the
+  history holds hundreds of prompts across sessions -- the prompt you want is
+  "the one about the deploy script last Tuesday", not "37 back".
+
+constraints:
+  - >
+    Ctrl+R (outside an approval prompt) starts a search. The input's draft
+    and cursor are kept aside, Ctrl+P/N navigation ends, and the query starts
+    empty, so the input shows the newest entry at once. While searching, the
+    input area shows the current match and the hint row shows
+    `search: <query> · ctrl-r: older · enter: edit · esc: cancel`.
+  - >
+    A match is an entry containing the query, ignoring case. Typing
+    (printable keys, or a paste with its whitespace runs turned into single
+    spaces) adds to the query and Backspace removes from it; either way the
+    search starts again from the newest entry. Ctrl+R again moves to the next
+    older match, and at the oldest stays put. Repeats are skipped: an entry is
+    only shown at its newest occurrence, so stepping never shows the same
+    text twice (history keeps repeats, specs/tui-prompt-history.yaml).
+  - >
+    With no match the input is empty and the hint row says
+    `search: <query> · no match` in yellow, so a dead query is obvious; more
+    Backspace brings matches back.
+  - >
+    Enter takes the match into the input, cursor at the end, and ends the
+    search without sending -- old prompts usually want an edit, and a second
+    Enter sends. Tab, Left, Right, Home, and End take it the same way. With
+    no match, taking it leaves the input empty.
+  - >
+    Esc, Ctrl+G, and Ctrl+C cancel: the draft and cursor come back as they
+    were. Esc here never stops a running turn and Ctrl+C never arms quitting;
+    once the search is gone both mean what they usually do. Up, Down, and
+    Page Up/Down still scroll. Other keys are ignored while searching.
+  - >
+    It searches the in-memory list Ctrl+P uses, so it covers earlier sessions
+    in the same workspace and this session's lines, and works the same
+    whether or not a run is active.
+  - >
+    Out of scope: fuzzy matching, a list of several matches at once, and
+    highlighting the matched text.
+
+tests:
+  unit:
+    - Ctrl+R search shows the newest entry for an empty query and the newest entry containing a query, ignoring case
+    - Ctrl+R again steps to older matches, skips repeats, and stays at the oldest
+    - typing and Backspace restart the search from the newest entry
+    - with no match the input is empty, and taking it leaves it empty
+    - cancelling restores the draft and cursor; taking the match ends the search with the cursor at the end
+    - the hint row shows the search query, and no match in yellow
+    - Ctrl+R in the running TUI finds an old prompt, Enter puts it in the input without sending, and Esc restores the draft
+
+deliverables:
+  - src/tui-history-search.mjs
+  - key and paste handling in src/tui.mjs, the hint in src/tui-render.mjs
+  - test/tui-history-search.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

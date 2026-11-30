@@ -104,8 +104,8 @@ constraints:
   - >
     The history file holds what you typed, so anything sensitive you typed
     is in it. That's the same exposure `.kodr/runs/` transcripts already
-    have, and `.kodr/` is meant to stay out of version control. Ctrl+R-style
-    search is out of scope for this spec.
+    have, and `.kodr/` is meant to stay out of version control. Ctrl+R search
+    is its own spec (specs/tui-history-search.yaml).
 
 tests:
   unit:

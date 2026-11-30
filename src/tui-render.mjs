@@ -198,6 +198,14 @@ export function renderFrame(state, size, now = Date.now()) {
   return frame;
 }
 
+// The Ctrl+R search line (specs/tui-history-search.yaml).
+function searchHint(search) {
+  if (search.index === -1) {
+    return `${YELLOW}search: ${search.query} · no match${RESET}${DIM} · esc: cancel${RESET}`;
+  }
+  return `${DIM}search: ${RESET}${search.query}${DIM} · ctrl-r: older · enter: edit · esc: cancel${RESET}`;
+}
+
 function headerLine(state, now) {
   const phase =
     state.running && state.phase
@@ -427,6 +435,9 @@ function hintLines(state, cols, maxRows) {
   // hidden by a half-typed command.
   if (state.quitPending) {
     return [`${YELLOW}press ctrl-c again to quit${RESET}`];
+  }
+  if (state.search) {
+    return [searchHint(state.search)];
   }
   // A `!` line is a shell command: no @ or slash suggestions, just what it
   // does (specs/tui-shell-commands.yaml).

@@ -24,6 +24,14 @@ import {
   echoPrompt,
 } from './tui-commands.mjs';
 import {
+  cancelHistorySearch,
+  searchBackspace,
+  searchOlder,
+  searchType,
+  startHistorySearch,
+  takeSearchMatch,
+} from './tui-history-search.mjs';
+import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
   attachTuiInput,
@@ -438,6 +446,11 @@ export function runTui(firstPrompt, options) {
 
   function onKey(str, key = {}) {
     if (key.ctrl && key.name === 'c') {
+      if (state.search && !state.approval) {
+        cancelHistorySearch(state);
+        requestRender();
+        return;
+      }
       onCtrlC();
       return;
     }
@@ -450,6 +463,20 @@ export function runTui(firstPrompt, options) {
     }
     if (state.approval) {
       handleApprovalKey(str, key);
+      return;
+    }
+    if (key.ctrl && key.name === 'r') {
+      if (state.search) {
+        searchOlder(state);
+      } else {
+        startHistorySearch(state);
+      }
+      requestRender();
+      return;
+    }
+    if (state.search) {
+      handleSearchKey(str, key);
+      requestRender();
       return;
     }
     if (key.name === 'escape') {
@@ -489,7 +516,11 @@ export function runTui(firstPrompt, options) {
     if (state.approval) {
       return;
     }
-    if ('tooLarge' in paste) {
+    if (state.search) {
+      if ('text' in paste) {
+        searchType(state, paste.text.replace(/\s+/g, ' '));
+      }
+    } else if ('tooLarge' in paste) {
       pushLine(
         state,
         formatNotice(
@@ -680,6 +711,20 @@ export function runTui(firstPrompt, options) {
     }
   }
 
+  // Keys during a Ctrl+R search (specs/tui-history-search.yaml): Enter and
+  // the cursor keys take the match without sending; Esc/Ctrl+G cancel.
+  function handleSearchKey(str, key) {
+    if (key.name === 'escape' || (key.ctrl && key.name === 'g')) {
+      cancelHistorySearch(state);
+    } else if (TAKE_SEARCH_KEYS.has(key.name) && !isNewlineKey(key)) {
+      takeSearchMatch(state);
+    } else if (key.name === 'backspace' && !key.meta && !key.ctrl) {
+      searchBackspace(state);
+    } else if (isPrintable(str, key)) {
+      searchType(state, str);
+    }
+  }
+
   function handleEditKey(str, key) {
     if (key.name === 'tab') {
       completeInput();
@@ -853,6 +898,16 @@ export function settleWithin(promise, ms) {
     promise.then(done, done);
   });
 }
+
+// Keys that end a Ctrl+R search keeping its match.
+const TAKE_SEARCH_KEYS = new Set([
+  'return',
+  'tab',
+  'left',
+  'right',
+  'home',
+  'end',
+]);
 
 // Shift/Alt+Enter (the input filter turns kitty and modifyOtherKeys
 // Shift+Enter into Alt+Enter) and Ctrl+J insert a newline; Enter sends.
