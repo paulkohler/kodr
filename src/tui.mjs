@@ -12,7 +12,7 @@
 
 import { runDoctorChecks } from './doctor.mjs';
 import { formatDoctorReport, formatNotice } from './format.mjs';
-import { run } from './harness.mjs';
+import { resolveRunsDir, run } from './harness.mjs';
 import { completeMention, listMentionPaths, mentionNote } from './mentions.mjs';
 import { openPromptHistory, recordPrompt } from './prompt-history.mjs';
 import { resolveProviderName } from './provider.mjs';
@@ -48,6 +48,13 @@ import {
 import { DEFAULT_NOTIFY_AFTER_MS, notifySequence } from './tui-notify.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
+import {
+  conversationLines,
+  conversationListLine,
+  listConversations,
+  loadConversation,
+  localTime,
+} from './tui-resume.mjs';
 import { parseShellLine, shellNote, shellResultLines } from './tui-shell.mjs';
 import {
   backspace,
@@ -67,6 +74,7 @@ import {
   moveWordLeft,
   moveWordRight,
   pushLine,
+  pushLineWithDetails,
   resetHistoryNav,
   setApproval,
   setInput,
@@ -118,6 +126,9 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   turnSummaryTimeoutMs?: number,
  *   toolOutputMaxLines?: number,
  *   notifyAfterMs?: number,
+ *   resumeMaxMessages?: number,
+ *   resumeMaxRecords?: number,
+ *   resumeMaxListed?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -172,6 +183,10 @@ export function runTui(firstPrompt, options) {
   // What /undo would put back: the last turn's snapshot and changed files,
   // or why there is nothing (specs/tui-undo.yaml).
   let undoable = { turn: null, reason: 'no turn has changed any files yet' };
+  // The last /resume listing, which /resume <n> picks from
+  // (specs/tui-resume.yaml).
+  /** @type {import('./tui-resume.mjs').Conversation[]} */
+  let resumeChoices = [];
   // Settles when the active run has unwound; null while idle.
   let runDone = null;
   let quitTimer = null;
@@ -843,6 +858,10 @@ export function runTui(firstPrompt, options) {
       startRun('/compact');
     } else if (outcome.effect === 'undo') {
       startUndo();
+    } else if (outcome.effect === 'resume-list') {
+      listResume();
+    } else if (outcome.effect === 'resume') {
+      resumeConversation(outcome.number);
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
@@ -854,6 +873,73 @@ export function runTui(firstPrompt, options) {
     } else if (outcome.effect === 'mouse') {
       stdout.write(mouseMode());
     }
+  }
+
+  // Earlier messages drawn the way they looked live (specs/tui-resume.yaml).
+  function drawConversation(messages) {
+    const lines = conversationLines(messages, {
+      maxMessages: options.resumeMaxMessages,
+      toolOutputMaxLines: options.toolOutputMaxLines,
+    });
+    for (const { line, details } of lines) {
+      pushLineWithDetails(state, line, details || []);
+    }
+    pushLine(state, '\x1b[2m── earlier conversation above ──\x1b[0m');
+  }
+
+  function listResume() {
+    runJob(async () => {
+      try {
+        const conversations = await listConversations(
+          resolveRunsDir(options.cwd || '.', options.runsDir),
+          {
+            maxRecords: options.resumeMaxRecords,
+            maxListed: options.resumeMaxListed,
+          },
+        );
+        resumeChoices = conversations;
+        showResumeList(conversations);
+      } catch (err) {
+        pushLine(state, formatNotice(`resume failed: ${err.message}`));
+      }
+    });
+  }
+
+  function showResumeList(conversations) {
+    if (conversations.length === 0) {
+      pushLine(state, formatNotice('no saved conversations in this workspace'));
+      return;
+    }
+    pushLine(state, 'recent conversations (/resume <n> to continue one):');
+    conversations.forEach((conversation, i) => {
+      pushLine(state, conversationListLine(conversation, i + 1));
+    });
+  }
+
+  // /resume <n>: the listed conversation becomes the one the next prompt
+  // continues, drawn below a `resumed` line.
+  function resumeConversation(number) {
+    const choice = resumeChoices[number - 1];
+    if (!choice) {
+      pushLine(
+        state,
+        formatNotice(
+          `no conversation ${number} in the last listing (/resume lists them)`,
+        ),
+      );
+      return;
+    }
+    runJob(async () => {
+      const record = await loadConversation(choice.path);
+      if (!record) {
+        pushLine(state, formatNotice(`could not read ${choice.path}`));
+        return;
+      }
+      lastMessages = record.messages;
+      session.messages = record.messages;
+      pushLine(state, formatNotice(`resumed ${localTime(record.timestamp)}`));
+      drawConversation(record.messages);
+    });
   }
 
   // Fire-and-forget from applyEffect, so both guard against a thrown error --
@@ -1096,6 +1182,9 @@ export function runTui(firstPrompt, options) {
   stdout.write(
     `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}${FOCUS_ON}`,
   );
+  if (options.priorMessages?.length) {
+    drawConversation(options.priorMessages);
+  }
   draw();
   refreshSkills();
   refreshMentions();

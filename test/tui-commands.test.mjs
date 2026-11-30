@@ -329,6 +329,34 @@ describe('dispatchCommand', () => {
     assert.equal(session.approveCommands, true, 'none of these toggles');
   });
 
+  it('/resume is rejected while a run is active and a bad number prints the usage', () => {
+    const state = createTuiState();
+    assert.equal(
+      dispatchCommand('/resume', state, makeSession()).effect,
+      'resume-list',
+    );
+    assert.deepEqual(dispatchCommand('/resume 2', state, makeSession()), {
+      handled: true,
+      effect: 'resume',
+      prompt: undefined,
+      number: 2,
+    });
+    assert.equal(
+      dispatchCommand('/resume two', state, makeSession()).effect,
+      'none',
+    );
+    assert.match(plain(state).join('\n'), /usage: \/resume/);
+    setRunning(state, true);
+    assert.equal(
+      dispatchCommand('/resume 1', state, makeSession()).effect,
+      'none',
+    );
+    assert.match(
+      plain(state).join('\n'),
+      /\/resume is unavailable while a run/,
+    );
+  });
+
   it('/undo is rejected while a run is active', () => {
     const state = createTuiState();
     setRunning(state, true);

@@ -1190,6 +1190,127 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('the TUI started with prior messages shows them above the new conversation', async () => {
+    const bodies = [];
+    const model = await startStubModel(
+      (body) => bodies.push(body),
+      (res) => {
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"sure"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-resume-start-'));
+    try {
+      const io = makeIo();
+      const priorMessages = [
+        { role: 'user', content: 'what is in notes?' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'c1',
+              type: 'function',
+              function: {
+                name: 'read_file',
+                arguments: '{"path":"notes.md"}',
+              },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: 'remember the milk\n' },
+        { role: 'assistant', content: 'It says to remember the milk.' },
+      ];
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        priorMessages,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('earlier conversation above'));
+      const frame = io.frame();
+      assert.match(frame, /› what is in notes\?/);
+      assert.match(frame, /tool read_file/);
+      assert.match(frame, /It says to remember the milk\./);
+      io.stdin.write('\x0f'); // Ctrl+O shows the file the model read
+      await waitFor(() => io.frame().includes('│ remember the milk'));
+      io.stdin.write('\x0f');
+      io.stdin.write('and then?\r');
+      await waitFor(() => bodies.length === 1, 5000);
+      const sent = JSON.parse(bodies[0]).messages;
+      assert.ok(
+        sent.some((m) => m.content === 'It says to remember the milk.'),
+      );
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('/resume in the running TUI lists conversations and /resume 1 continues the chosen one', async () => {
+    const bodies = [];
+    const model = await startStubModel(
+      (body) => bodies.push(body),
+      (res) => {
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"sure"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-resume-'));
+    const runsDir = join(cwd, 'runs');
+    try {
+      await mkdir(runsDir);
+      await writeFile(
+        join(runsDir, '2026-11-01T10-00-00-000Z-aaaaaaaa.json'),
+        JSON.stringify({
+          timestamp: '2026-11-01T10:00:00Z',
+          messages: [
+            { role: 'system', content: 'sys' },
+            { role: 'user', content: 'rename the helper' },
+            { role: 'assistant', content: 'Renamed it to tidy().' },
+          ],
+        }),
+      );
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        runsDir,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('/resume\r');
+      await waitFor(() => io.frame().includes('recent conversations'));
+      assert.match(
+        io.frame(),
+        /1 {2}2026-11-01 \d\d:\d\d · 2 messages · rename the helper/,
+      );
+      io.stdin.write('/resume 1\r');
+      await waitFor(() => io.frame().includes('earlier conversation above'));
+      assert.match(io.frame(), /resumed 2026-11-01/);
+      assert.match(io.frame(), /Renamed it to tidy\(\)\./);
+      io.stdin.write('/resume 7\r');
+      await waitFor(() => io.frame().includes('no conversation 7'));
+      io.stdin.write('now test it\r');
+      await waitFor(() => bodies.length === 1, 5000);
+      const sent = JSON.parse(bodies[0]).messages;
+      assert.ok(sent.some((m) => m.content === 'Renamed it to tidy().'));
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
     const model = await startStubModel(

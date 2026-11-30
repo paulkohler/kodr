@@ -92,7 +92,7 @@ constraints:
   - >
     A recognized command is dispatched immediately, even while a run is active
     (it is a session command, not a queued follow-up). Config commands that
-    would corrupt an in-flight run (/compact, /clear, /retry, /undo, /model, /test) are
+    would corrupt an in-flight run (/compact, /clear, /retry, /undo, /resume, /model, /test) are
     rejected with a notice while busy; view/inspection and /stop work mid-run.
   - >
     A dispatched command echoes its own `>`-prefixed line into scrollback, like
@@ -114,6 +114,11 @@ constraints:
     "/retry: re-run the last task prompt fresh, with no continuation -- the
     TUI-local equivalent of `kodr replay`. Effect start-run with the prompt. A
     no-op notice when there is no prior prompt; rejected while busy."
+  - >
+    "/resume [n]: with no argument, list the recent conversations in the
+    workspace; with a number, switch to that listed conversation
+    (specs/tui-resume.yaml). Effect resume-list or resume. Rejected while
+    busy."
   - >
     "/undo: put back the files the last turn changed (specs/tui-undo.yaml),
     after listing them and asking. Effect undo. Rejected while busy."

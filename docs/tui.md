@@ -20,6 +20,12 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Multi-turn by default.** A follow-up continues the _same_ conversation
   (the same mechanism as [continuation](usage.md#continue-a-conversation)) —
   no need to restate context.
+- **Pick up where you left off.** `kodr tui --continue last` draws the
+  earlier conversation into the scrollback as it looked live: your prompts,
+  the answers, and each tool call, with its full output behind Ctrl+O. Inside
+  the TUI, `/resume` lists the recent conversations in this workspace (time,
+  message count, first and last prompt), and `/resume 2` switches to the
+  second one: your next prompt continues it.
 - **Full tool output (Ctrl+O).** Tool calls show as one-line summaries
   (`-> ok exit 1`). **Ctrl+O** expands them in place: each call's command
   output, file contents, written content, or edit (`-` old / `+` new lines)
@@ -182,7 +188,8 @@ so `/help` is the safe way to see what's actually recognized.
 
 Most commands work mid-run (they act on the session, not the model). A few
 that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
-`/undo`, `/model`, `/test` — are declined with a notice while a run is active.
+`/undo`, `/resume`, `/model`, `/test` — are declined with a notice while a
+run is active.
 
 | Command                 | What it does                                                   |
 | ----------------------- | -------------------------------------------------------------- |
@@ -191,6 +198,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/clear`, `/new`        | Start a fresh conversation, dropping the prior history         |
 | `/retry`                | Re-run the last prompt fresh, discarding that turn's result    |
 | `/undo`                 | Put back the files the last turn changed, after asking          |
+| `/resume [n]`           | List recent conversations, or continue the nth one              |
 | `/stop`, `/cancel`      | Abort the in-flight run or `!` command without quitting       |
 | `/model [id]`           | Show the current model, or switch to another for the next turn |
 | `/provider`             | Show the current provider                                      |

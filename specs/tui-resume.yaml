@@ -1,0 +1,81 @@
+name: tui-resume
+status: implemented
+
+description: >
+  A resumed TUI conversation shows what came before. `kodr tui --continue`
+  already gives the model its earlier messages, but the screen started
+  empty, so you couldn't see where you left off without /history's
+  one-line-per-message dump. Now the earlier exchange is drawn into the
+  scrollback the way it looked live -- your prompts, the model's answers,
+  each tool call with its result, the full output behind Ctrl+O. /resume
+  lists the recent conversations in this workspace to pick one, without
+  digging up a run record's file name.
+
+inputs:
+  resumeMaxMessages:
+    type: number
+    required: false
+    description: >
+      Most earlier messages drawn into the scrollback; older ones are
+      counted in one line. The model still gets them all.
+      options.resumeMaxMessages; default 200.
+  resumeMaxRecords:
+    type: number
+    required: false
+    description: >
+      Newest run records /resume reads to find conversations.
+      options.resumeMaxRecords; default 50.
+  resumeMaxListed:
+    type: number
+    required: false
+    description: >
+      Most conversations /resume lists. options.resumeMaxListed; default 10.
+
+constraints:
+  - >
+    When the TUI starts with earlier messages (--continue), the scrollback
+    begins with them, then a dim `── earlier conversation above ──` line.
+    Each user message is echoed like a typed prompt (`› text`), with the
+    notes kodr appended when sending it -- @mention paths, `!` command
+    output, the /undo note -- left off, since you never typed them; an
+    image part shows as `[image]`. Assistant text is rendered as Markdown,
+    as when it streamed; reasoning is not shown. Each tool call shows its
+    call line and result summary, with the result's full output as Ctrl+O
+    details (specs/tui-tool-output.yaml), rebuilt from the tool message:
+    JSON parsed back to the result, other text (read_file's) as content.
+  - >
+    Past resumeMaxMessages only the newest are drawn, after a dim `… N
+    earlier messages not shown` line. Drawing is display only: the model
+    gets the same messages as before.
+  - >
+    /resume lists the conversations among the newest resumeMaxRecords run
+    records (the runs directory: --runs-dir, KODR_RUNS_DIR, or
+    .kodr/runs), newest first, numbered: when it was, how many messages,
+    the first prompt, and the last prompt. Every TUI turn saves a record
+    holding the whole conversation so far, so a record that a newer one
+    continues (same first message and same message at the older one's
+    last index) is not listed separately; a conversation shows once, at its
+    newest record. A record that can't be read or parsed is skipped. With
+    none, /resume says so.
+  - >
+    `/resume <n>` switches to the nth listed conversation: its messages
+    become what the next prompt continues (like --continue), and they are
+    drawn into the scrollback below a `resumed <when>` line, the same way
+    as at startup. It is rejected while a run is active, and a number
+    outside the last listing prints the usage. `/resume` lists again each
+    time, so the numbers are those of the latest listing.
+
+tests:
+  unit:
+    - conversationLines echoes prompts without kodr's notes, renders answers, and rebuilds tool calls with their details
+    - conversationLines draws only the newest messages past the limit
+    - listConversations lists each conversation once at its newest record, newest first, and skips unreadable records
+    - /resume is rejected while a run is active and a bad number prints the usage
+    - the TUI started with prior messages shows them above the new conversation
+    - /resume in the running TUI lists conversations and /resume 1 continues the chosen one
+
+deliverables:
+  - src/tui-resume.mjs (conversation lines, listing)
+  - /resume in src/tui-commands.mjs, the drawing and loading in src/tui.mjs
+  - test/tui-resume.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

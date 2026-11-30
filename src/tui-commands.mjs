@@ -51,8 +51,9 @@ export function echoPrompt(state, text) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
+ * @property {number} [number] - The listed conversation, for effect resume
  */
 
 /**
@@ -72,6 +73,11 @@ export const COMMANDS = [
     run: cmdClear,
   },
   { names: ['retry'], summary: 're-run the last prompt fresh', run: cmdRetry },
+  {
+    names: ['resume'],
+    summary: 'list recent conversations, or switch to one (/resume <n>)',
+    run: cmdResume,
+  },
   {
     names: ['undo'],
     summary: 'put back the files the last turn changed',
@@ -259,6 +265,7 @@ export function dispatchCommand(input, state, session) {
     handled: true,
     effect: result.effect || 'none',
     prompt: result.prompt,
+    number: result.number,
   };
 }
 
@@ -304,6 +311,25 @@ function cmdRetry(state, _arg, session) {
     return { effect: 'none' };
   }
   return { effect: 'start-run', prompt: session.lastPrompt };
+}
+
+// specs/tui-resume.yaml: the shell lists, loads, and checks the number
+// against its last listing.
+function cmdResume(state, arg) {
+  if (state.running) {
+    return rejectWhileBusy(state, '/resume');
+  }
+  if (!arg) {
+    return { effect: 'resume-list' };
+  }
+  if (!/^\d+$/.test(arg)) {
+    note(
+      state,
+      'usage: /resume (list) · /resume <n> (switch to the nth listed)',
+    );
+    return { effect: 'none' };
+  }
+  return { effect: 'resume', number: Number(arg) };
 }
 
 function cmdUndo(state) {
