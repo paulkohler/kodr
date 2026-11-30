@@ -430,9 +430,14 @@ function hintLines(state, cols, maxRows) {
   }
   // A `!` line is a shell command: no @ or slash suggestions, just what it
   // does (specs/tui-shell-commands.yaml).
+  if (state.input.startsWith('!!')) {
+    return [
+      `${DIM}!! private shell command · the model won't see the output${RESET}`,
+    ];
+  }
   if (state.input.startsWith('!')) {
     return [
-      `${DIM}! shell command · runs in the workspace · the model won't see it · enter: run${RESET}`,
+      `${DIM}! shell command · the model sees the output with your next prompt · !! keeps it private${RESET}`,
     ];
   }
   // While a slash command is being typed, the hint area turns into a live

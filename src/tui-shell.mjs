@@ -15,17 +15,24 @@ const ESCAPES =
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
+// Default budget for command output sent to the model with one prompt.
+export const DEFAULT_SHELL_CONTEXT_MAX_CHARS = 8000;
+
 /**
- * The command a submitted line asks for: the text after a leading `!`,
- * trimmed ('' for a bare `!`), or null when the line is not a shell line.
+ * The command a submitted line asks for: the text after a leading `!`
+ * (shared with the model) or `!!` (private), trimmed -- '' for a bare one --
+ * or null when the line is not a shell line.
  * @param {string} text
- * @returns {string|null}
+ * @returns {{ command: string, shared: boolean } | null}
  */
 export function parseShellLine(text) {
-  if (!text.startsWith('!')) {
-    return null;
+  if (text.startsWith('!!')) {
+    return { command: text.slice(2).trim(), shared: false };
   }
-  return text.slice(1).trim();
+  if (text.startsWith('!')) {
+    return { command: text.slice(1).trim(), shared: true };
+  }
+  return null;
 }
 
 /**
@@ -84,4 +91,68 @@ export function shellResultLines(result) {
     lines.push('\x1b[2m(no output)\x1b[0m');
   }
   return lines;
+}
+
+/**
+ * @typedef {object} HeldCommand
+ * @property {string} command
+ * @property {{ stdout: string, stderr: string, exitCode: number }} result
+ */
+
+/**
+ * The note that carries held `!` commands to the model with a prompt
+ * (specs/tui-shell-commands.yaml). Output is budgeted newest first, each
+ * keeping its end. '' when there are none.
+ * @param {HeldCommand[]} held
+ * @param {number} [maxChars]
+ * @returns {string}
+ */
+export function shellNote(held, maxChars = DEFAULT_SHELL_CONTEXT_MAX_CHARS) {
+  if (held.length === 0) {
+    return '';
+  }
+  let budget = maxChars;
+  const blocks = [];
+  for (let i = held.length - 1; i >= 0; i -= 1) {
+    const { command, result } = held[i];
+    const output = [
+      ...shellOutputLines(result.stdout),
+      ...shellOutputLines(result.stderr),
+    ].join('\n');
+    const kept = output.slice(Math.max(0, output.length - budget));
+    budget -= kept.length;
+    blocks.unshift(commandBlock(command, result.exitCode, output, kept));
+  }
+  return `\n\nShell commands the user ran in the workspace before this message (you did not run them):\n\n${blocks.join('\n\n')}`;
+}
+
+function commandBlock(command, exitCode, output, kept) {
+  const lines = [`$ ${command}`];
+  if (exitCode !== 0) {
+    lines.push(`exit ${exitCode}`);
+  }
+  if (!output) {
+    lines.push('(no output)');
+    return lines.join('\n');
+  }
+  if (!kept) {
+    lines.push(`(output left out: ${output.length} characters)`);
+    return lines.join('\n');
+  }
+  let body = kept;
+  if (kept.length < output.length) {
+    body = `[${output.length - kept.length} earlier characters cut]\n${kept}`;
+  }
+  const fence = fenceFor(body);
+  lines.push(`${fence}\n${body}\n${fence}`);
+  return lines.join('\n');
+}
+
+// A fence longer than any backtick run in the text, so it can't close early.
+function fenceFor(text) {
+  let longest = 0;
+  for (const run of text.match(/`+/g) || []) {
+    longest = Math.max(longest, run.length);
+  }
+  return '`'.repeat(Math.max(3, longest + 1));
 }

@@ -37,7 +37,7 @@ import {
 } from './tui-input.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
-import { parseShellLine, shellResultLines } from './tui-shell.mjs';
+import { parseShellLine, shellNote, shellResultLines } from './tui-shell.mjs';
 import {
   backspace,
   clearApproval,
@@ -93,6 +93,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   mentionListTimeoutMs?: number,
  *   shellCommandTimeoutMs?: number,
  *   shellCommandMaxOutput?: number,
+ *   shellContextMaxChars?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -136,6 +137,10 @@ export function runTui(firstPrompt, options) {
     resolveSession = resolve;
   });
   let currentAbort = null;
+  // Finished `!` commands waiting to go to the model with the next prompt
+  // (specs/tui-shell-commands.yaml).
+  /** @type {import('./tui-shell.mjs').HeldCommand[]} */
+  let heldCommands = [];
   // Settles when the active run has unwound; null while idle.
   let runDone = null;
   let quitTimer = null;
@@ -282,12 +287,23 @@ export function runTui(firstPrompt, options) {
 
   // A queued or first line: a `!` command or a prompt for the model.
   function startLine(text) {
-    const command = parseShellLine(text);
-    if (command) {
-      startShell(text, command);
+    const shell = parseShellLine(text);
+    if (shell?.command) {
+      startShell(text, shell);
       return;
     }
     startRun(text);
+  }
+
+  // The prompt as run() receives it: the mention note, then any held `!`
+  // commands, which this prompt takes (not /compact, which isn't a prompt).
+  function promptToSend(prompt) {
+    let sent = prompt + mentionNote(prompt, state.mentions);
+    if (prompt !== '/compact') {
+      sent += shellNote(heldCommands, options.shellContextMaxChars);
+      heldCommands = [];
+    }
+    return sent;
   }
 
   function startRun(prompt) {
@@ -300,10 +316,10 @@ export function runTui(firstPrompt, options) {
       }
       requestRender();
       try {
-        // The model is told which known paths the prompt @mentions; the echo,
-        // history, queue, and /retry keep the text as typed.
-        const sent = prompt + mentionNote(prompt, state.mentions);
-        const result = await run(sent, buildRunOptions());
+        // The model is told which known paths the prompt @mentions and what
+        // `!` commands ran; the echo, history, queue, and /retry keep the
+        // text as typed.
+        const result = await run(promptToSend(prompt), buildRunOptions());
         lastMessages = result.messages;
         session.messages = result.messages || [];
         // Show the model the run actually used; leave session.model unset so
@@ -318,9 +334,10 @@ export function runTui(firstPrompt, options) {
     });
   }
 
-  // The user's own command: shown, never sent to the model, and stopped by
-  // the same abort as a turn (its process group is killed).
-  function startShell(text, command) {
+  // The user's own command: shown, held for the next prompt unless it is
+  // `!!` or was stopped, and stopped by the same abort as a turn (its process
+  // group is killed).
+  function startShell(text, { command, shared }) {
     return runJob(async (signal) => {
       echoPrompt(state, text);
       setPhase(state, 'shell');
@@ -333,6 +350,13 @@ export function runTui(firstPrompt, options) {
         });
         for (const line of shellResultLines(result)) {
           pushLine(state, line);
+        }
+        if (shared && !signal.aborted) {
+          heldCommands.push({ command, result });
+          pushLine(
+            state,
+            '\x1b[2m↳ the model sees this with your next prompt\x1b[0m',
+          );
         }
       } catch (err) {
         pushLine(state, formatNotice(`command failed: ${err.message}`));
@@ -541,10 +565,12 @@ export function runTui(firstPrompt, options) {
   // a leading `!`, a shell command, which waits for the run slot like one.
   function submitLine(text) {
     rememberLine(text);
-    if (parseShellLine(text) === '') {
+    if (parseShellLine(text)?.command === '') {
       pushLine(
         state,
-        formatNotice('type a command after ! to run it in the workspace'),
+        formatNotice(
+          'type a command after ! (or !! to keep its output from the model)',
+        ),
       );
       requestRender();
       return;

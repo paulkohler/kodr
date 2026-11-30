@@ -69,11 +69,15 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   nothing.
 - **`!` shell commands.** Start a line with `!` to run it as a shell command
   in the workspace — `!git status`, `!npm test` — and see its output in the
-  scrollback without asking the model. The model doesn't see the command or
-  its output. It takes the run slot like a turn: a prompt typed meanwhile is
-  queued, and `/stop` or Ctrl-C kills it. Output is shown as plain text,
-  50,000 characters per stream at most, and a command is stopped after 10
-  minutes.
+  scrollback without a model turn. The output then goes to the model with
+  your next prompt (marked `↳ the model sees this with your next prompt`), so
+  `!npm test` followed by "fix that" just works. Up to 8,000 characters are
+  sent across the commands, keeping the end of each log, where errors usually
+  are (`shellContextMaxChars`). Use **`!!`** instead to keep a command
+  private, e.g. `!!cat .env`. A command takes the run slot like a turn: a
+  prompt typed meanwhile is queued, and Esc, `/stop`, or Ctrl-C kills it (a
+  stopped command isn't sent). Output is shown as plain text, 50,000
+  characters per stream at most, and a command is stopped after 10 minutes.
 - **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
   line, and pressing it again goes further back; **Ctrl+N** goes forward and
   finally returns what you were typing. Every line you submit (prompts and

@@ -661,6 +661,68 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it("the next prompt carries a !command's output to the model once, but not a !! command's or a stopped one's", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-shell-context-'));
+    const sent = [];
+    const model = await startStubModel(
+      (body) => {
+        const users = JSON.parse(body).messages.filter(
+          (m) => m.role === 'user',
+        );
+        sent.push(String(users.at(-1).content));
+      },
+      (res) => {
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('!echo shared-out; exit 2\r');
+      await waitFor(() => io.frame().includes('the model sees this'));
+      io.stdin.write('!!echo priv""ate-out\r');
+      await waitFor(() => io.frame().includes('private-out'));
+      io.stdin.write('!sleep 30\r');
+      await waitFor(() => io.frame().includes('▸ shell'));
+      io.stdin.write('\x1b[27u');
+      await waitFor(() => io.frame().includes('command cancelled'));
+      const marks = io.frame().match(/the model sees this/g) || [];
+      assert.equal(marks.length, 1, 'only the shared command is marked');
+
+      io.stdin.write('fix that\r');
+      await waitFor(() => sent.length >= 1, 5000);
+      assert.match(sent[0], /^fix that\n\nShell commands the user ran/);
+      assert.match(
+        sent[0],
+        /\$ echo shared-out; exit 2\nexit 2\n```\nshared-out\n```/,
+      );
+      assert.doesNotMatch(sent[0], /private-out|sleep 30/);
+      // The echo is the typed text, not the note.
+      await waitFor(() => io.frame().includes('› fix that'));
+      assert.doesNotMatch(io.frame(), /Shell commands the user ran/);
+
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      const before = sent.length;
+      io.stdin.write('and again\r');
+      await waitFor(() => sent.length > before, 5000);
+      assert.doesNotMatch(sent.at(-1), /Shell commands/, 'sent only once');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('/stop kills a running !command', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-shell-stop-'));
     try {
@@ -956,10 +1018,11 @@ function isAlive(pid) {
 }
 
 /**
- * A local stand-in for the model server. onChat runs as each chat request
- * arrives; respond, when given, answers it (with the 1-based chat count) --
- * otherwise the request never ends unless it is aborted.
- * @param {() => void} onChat
+ * A local stand-in for the model server. onChat runs with each chat
+ * request's body once it has arrived; respond, when given, answers it (with
+ * the 1-based chat count) -- otherwise the request never ends unless it is
+ * aborted.
+ * @param {(body: string) => void} onChat
  * @param {(res: import('node:http').ServerResponse, chat: number) => void} [respond]
  */
 async function startStubModel(onChat, respond) {
@@ -977,12 +1040,19 @@ async function startStubModel(onChat, respond) {
       res.end('not found');
       return;
     }
-    chats += 1;
-    onChat();
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    if (respond) {
-      respond(res, chats);
-    }
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      body += chunk;
+    });
+    req.on('end', () => {
+      chats += 1;
+      onChat(body);
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (respond) {
+        respond(res, chats);
+      }
+    });
   });
   await new Promise((resolve) =>
     server.listen(0, '127.0.0.1', () => resolve(undefined)),

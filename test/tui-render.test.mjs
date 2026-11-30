@@ -324,8 +324,14 @@ describe('renderFrame', () => {
     const hint = frameRows(renderFrame(state, { rows: 20, cols: 120 }, 0)).at(
       -1,
     );
-    assert.match(hint, /^! shell command · runs in the workspace/);
+    assert.match(hint, /^! shell command · the model sees the output/);
     assert.doesNotMatch(hint, /@src/);
+    state.input = '!!cat .env';
+    state.cursor = state.input.length;
+    assert.match(
+      frameRows(renderFrame(state, { rows: 20, cols: 120 }, 0)).at(-1),
+      /^!! private shell command/,
+    );
   });
 
   it('the hint row shows esc: stop while a run is active', () => {

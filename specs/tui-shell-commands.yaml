@@ -8,6 +8,10 @@ description: >
   otherwise means leaving the TUI (or a second terminal), and asking the
   model to do it costs a turn, tokens, and a wait.
 
+  The output is then sent to the model with the next prompt, so `!npm test`
+  followed by "fix that" works: the model sees what you saw, without a
+  paste. `!!command` keeps a command private.
+
   It is the user's own command, typed at the keyboard, so it is not a model
   tool call: no approval prompt and no command safety checks. It does go
   through the same runner as run_command (src/shell.mjs) so it gets the
@@ -23,6 +27,14 @@ inputs:
       killed). options.shellCommandTimeoutMs; default 10 minutes (the shell
       runner's default), since `!npm test` can be slow and /stop or Ctrl-C
       stop it sooner.
+  shellContextMaxChars:
+    type: number
+    required: false
+    description: >
+      Most characters of command output sent to the model with one prompt,
+      across all the commands it carries. options.shellContextMaxChars;
+      default 8,000 (about 2,000 tokens -- small next to a test log, but a
+      local model's context is small too).
   shellCommandMaxOutput:
     type: number
     required: false
@@ -35,8 +47,9 @@ constraints:
   - >
     A submitted line whose first character is `!` is a shell command: the
     rest of the line, trimmed, runs under /bin/sh -c in the workspace (--cwd).
-    A multi-line input is one script. A bare `!` runs nothing and prints a
-    usage notice. Only the first character counts -- `fix this!` is a prompt.
+    `!!` instead of `!` makes it private (see below). A multi-line input is
+    one script. A bare `!` or `!!` runs nothing and prints a usage notice.
+    Only the first character counts -- `fix this!` is a prompt.
   - >
     The scrollback shows `! command` (styled like a prompt echo), then the
     command's stdout, then its stderr, then `exit N` as a notice when the
@@ -47,10 +60,25 @@ constraints:
     on that line (progress bars), and tabs become spaces, so a command can't
     corrupt the frame.
   - >
-    The command and its output stay out of the conversation: the model
-    doesn't see them, and lastMessages, /history, /retry, and the context
-    meter are untouched. (Sending them along is a possible follow-up; output
-    can be large, and small local models have little context to spare.)
+    A finished `!` command (not `!!`, and not one stopped by /stop, Esc, or
+    Ctrl-C) is held for the next prompt, and its scrollback ends with a dim
+    `↳ the model sees this with your next prompt`. The next prompt that
+    starts a turn -- typed, queued behind the command, or /retry; not
+    /compact -- carries every held command and then lets them go. What
+    run() receives is the prompt, its mention note, then a note: "Shell
+    commands the user ran in the workspace before this message (you did not
+    run them):" and per command `$ command`, `exit N` when it failed, and
+    its output -- the same cleaned text the scrollback shows, stdout then
+    stderr -- in a code fence longer than any backtick run inside it.
+    Output is budgeted by shellContextMaxChars across the commands, newest
+    first, each keeping the end of its output (where errors usually are)
+    behind a `[N earlier characters cut]` line; one with no budget left says
+    `(output left out: N characters)`. Silent output is `(no output)`. The
+    echo, history, and /retry keep the prompt as typed.
+  - >
+    `!!command` runs and shows the same way but is never held: the model
+    doesn't see it. /clear doesn't drop held commands -- they are about the
+    workspace, not the conversation.
   - >
     A `!` command takes the same single run slot as a model turn. While one
     runs the header shows `▸ shell` with the elapsed time; a line submitted
@@ -65,18 +93,22 @@ constraints:
     submission, but not into /retry's last prompt.
   - >
     While the input starts with `!` the hint row reads as a shell hint
-    instead of the usual keys, and `@` mention suggestions and Tab completion
+    instead of the usual keys -- saying whether the model will see the
+    output -- and `@` mention suggestions and Tab completion
     are off (a shell command wants plain paths, not `@path`).
 
 tests:
   unit:
-    - parseShellLine returns the command for a leading !, an empty command for a bare !, and null otherwise
+    - parseShellLine returns the command for a leading ! or !!, whether it is shared, an empty command for a bare one, and null otherwise
+    - shellNote formats each command with its exit code and output in a fence, and returns nothing for no commands
+    - shellNote spends the budget newest first, keeping the end of each output
     - shellOutputLines strips control characters and escapes, keeps the text after a carriage return, expands tabs, and drops the trailing newline
     - shellResultLines shows stdout, stderr, the exit code when it is not 0, and (no output) for a silent success
     - the hint row shows the shell hint and no @ suggestions while the input starts with !
     - "!command in the running TUI shows its output and exit code, never calls the model, and goes into history"
     - a prompt submitted while a !command runs is queued and starts after it
     - /stop kills a running !command
+    - "the next prompt carries a !command's output to the model once, but not a !! command's or a stopped one's"
 
 deliverables:
   - src/tui-shell.mjs (parsing and output formatting)
