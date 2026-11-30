@@ -316,6 +316,18 @@ describe('renderFrame', () => {
     assert.ok(renderFrame(state, size, 0).includes('enter: send'));
   });
 
+  it('the hint row shows the shell hint and no @ suggestions while the input starts with !', () => {
+    const state = createTuiState();
+    state.mentions = parseLsFiles('src/tui.mjs\0README.md');
+    state.input = '!cat @src/tu';
+    state.cursor = state.input.length;
+    const hint = frameRows(renderFrame(state, { rows: 20, cols: 120 }, 0)).at(
+      -1,
+    );
+    assert.match(hint, /^! shell command · runs in the workspace/);
+    assert.doesNotMatch(hint, /@src/);
+  });
+
   it('mention suggestions are capped at mentionMaxSuggestions with a count of the rest', () => {
     const paths = [];
     for (let i = 0; i < 30; i += 1) {

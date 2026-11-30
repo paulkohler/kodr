@@ -60,6 +60,13 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   the mentioned paths to read; only the path is sent, never the contents, so a
   mention costs almost no context. Outside a git repository `@` suggests
   nothing.
+- **`!` shell commands.** Start a line with `!` to run it as a shell command
+  in the workspace — `!git status`, `!npm test` — and see its output in the
+  scrollback without asking the model. The model doesn't see the command or
+  its output. It takes the run slot like a turn: a prompt typed meanwhile is
+  queued, and `/stop` or Ctrl-C kills it. Output is shown as plain text,
+  50,000 characters per stream at most, and a command is stopped after 10
+  minutes.
 - **Prompt history.** **Ctrl+P** puts your previous prompt back in the input
   line, and pressing it again goes further back; **Ctrl+N** goes forward and
   finally returns what you were typing. Every line you submit (prompts and
@@ -130,7 +137,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/compact`              | Compress the conversation into a summary and continue          |
 | `/clear`, `/new`        | Start a fresh conversation, dropping the prior history         |
 | `/retry`                | Re-run the last prompt fresh, discarding that turn's result    |
-| `/stop`, `/cancel`      | Abort the in-flight run (via the cancel path) without quitting |
+| `/stop`, `/cancel`      | Abort the in-flight run or `!` command without quitting       |
 | `/model [id]`           | Show the current model, or switch to another for the next turn |
 | `/provider`             | Show the current provider                                      |
 | `/context`, `/tokens`   | Show the context window and the last call's token counts       |

@@ -589,6 +589,113 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('!command in the running TUI shows its output and exit code, never calls the model, and goes into history', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-shell-'));
+    const model = await startStubModel(() => {});
+    try {
+      await writeFile(join(cwd, 'here.txt'), 'x');
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        promptHistoryMax: undefined,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('!');
+      await waitFor(() => io.frame().includes('! shell command'));
+      io.stdin.write("ls; printf 'a\\tb\\n'; echo oops >&2; exit 3\r");
+      await waitFor(() => io.frame().includes('exit 3'));
+      const frame = io.frame();
+      assert.match(frame, /› !ls; printf/);
+      assert.match(frame, /here\.txt/, 'ran in the workspace');
+      assert.match(frame, /a {7}b/);
+      assert.match(frame, /oops/);
+      io.stdin.write('!true\r');
+      await waitFor(() => io.frame().includes('(no output)'));
+      io.stdin.write('!\r');
+      await waitFor(() => io.frame().includes('type a command after !'));
+      const file = join(cwd, '.kodr', 'prompt-history.json');
+      const entries = () =>
+        JSON.parse(readFileSync(file, 'utf8')).entries.map((e) => e.text);
+      await waitFor(() => entries().length === 3);
+      assert.equal(entries()[1], '!true');
+      io.stdin.write('/exit\r');
+      await done;
+      assert.equal(model.requests(), 0, 'the model was never called');
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('a prompt submitted while a !command runs is queued and starts after it', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-shell-queue-'));
+    const io = makeIo();
+    let outputAtChat = '';
+    const model = await startStubModel(() => {
+      outputAtChat = io.text();
+    });
+    try {
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('!sleep 0.3; echo shell-finished\r');
+      await waitFor(() => io.frame().includes('▸ shell'));
+      io.stdin.write('hello model\r');
+      await waitFor(() => io.frame().includes('queued'));
+      await waitFor(() => model.chats() === 1, 5000);
+      assert.match(outputAtChat, /shell-finished/, 'the shell ran first');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('/stop kills a running !command', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-shell-stop-'));
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('!echo $$ > pid; sleep 30; echo too""-late\r');
+      await waitFor(() => io.frame().includes('▸ shell'));
+      const pidFile = join(cwd, 'pid');
+      await waitFor(() => {
+        try {
+          return readFileSync(pidFile, 'utf8').trim() !== '';
+        } catch {
+          return false;
+        }
+      });
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      io.stdin.write('/stop\r');
+      await waitFor(() => io.frame().includes('command cancelled'));
+      assert.match(io.frame(), /exit 1/);
+      await waitFor(() => !isAlive(pid));
+      io.stdin.write('/exit\r');
+      const result = await done;
+      assert.deepEqual(result, { runStopped: true });
+      assert.doesNotMatch(io.text(), /too-late/);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('settleWithin reports whether a promise settled before the timeout', async () => {
     assert.equal(await settleWithin(Promise.resolve(), 50), true);
     assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);
@@ -737,3 +844,53 @@ describe('tui driver (in-process)', () => {
     }
   });
 });
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A local stand-in for the model server that never answers a chat request
+ * (only an abort ends it). onChat runs as each chat request arrives.
+ * @param {() => void} onChat
+ */
+async function startStubModel(onChat) {
+  let requests = 0;
+  let chats = 0;
+  const server = createServer((req, res) => {
+    requests += 1;
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"data":[{"id":"stub-loaded"}]}');
+      return;
+    }
+    if (req.url !== '/v1/chat/completions') {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    chats += 1;
+    onChat();
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  });
+  await new Promise((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve(undefined)),
+  );
+  const { port } = /** @type {import('node:net').AddressInfo} */ (
+    server.address()
+  );
+  return {
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    requests: () => requests,
+    chats: () => chats,
+    close: () => {
+      server.closeAllConnections();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}

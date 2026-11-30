@@ -428,6 +428,13 @@ function hintLines(state, cols, maxRows) {
   if (state.quitPending) {
     return [`${YELLOW}press ctrl-c again to quit${RESET}`];
   }
+  // A `!` line is a shell command: no @ or slash suggestions, just what it
+  // does (specs/tui-shell-commands.yaml).
+  if (state.input.startsWith('!')) {
+    return [
+      `${DIM}! shell command · runs in the workspace · the model won't see it · enter: run${RESET}`,
+    ];
+  }
   // While a slash command is being typed, the hint area turns into a live
   // autocomplete: the primary command names, then the skill names, still
   // matching the prefix, narrowing as more is typed (see

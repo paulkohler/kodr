@@ -37,6 +37,7 @@ import {
 } from './tui-input.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
+import { parseShellLine, shellResultLines } from './tui-shell.mjs';
 import {
   backspace,
   clearApproval,
@@ -56,6 +57,7 @@ import {
   resetHistoryNav,
   setApproval,
   setInput,
+  setPhase,
   setQuitPending,
   setRunning,
   takeInput,
@@ -88,6 +90,8 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   mentionMaxFiles?: number,
  *   mentionMaxSuggestions?: number,
  *   mentionListTimeoutMs?: number,
+ *   shellCommandTimeoutMs?: number,
+ *   shellCommandMaxOutput?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -239,7 +243,10 @@ export function runTui(firstPrompt, options) {
     };
   }
 
-  async function startRun(prompt) {
+  // One job holds the run slot at a time -- a model turn or a `!` command
+  // (specs/tui-shell-commands.yaml) -- sharing the busy flag, the abort that
+  // /stop, Ctrl-C, and quit use, and the single-slot queue.
+  async function runJob(work) {
     busy = true;
     currentAbort = new AbortController();
     /** @type {(value?: unknown) => void} */
@@ -248,28 +255,9 @@ export function runTui(firstPrompt, options) {
       settle = resolve;
     });
     setRunning(state, true);
-    echoPrompt(state, prompt);
-    // Remember the task prompt for /retry (but not the /compact meta-command,
-    // which isn't a task to re-run).
-    if (prompt !== '/compact') {
-      session.lastPrompt = prompt;
-    }
-    requestRender();
     ticker = setInterval(requestRender, 1000);
     try {
-      // The model is told which known paths the prompt @mentions; the echo,
-      // history, queue, and /retry keep the text as typed.
-      const sent = prompt + mentionNote(prompt, state.mentions);
-      const result = await run(sent, buildRunOptions());
-      lastMessages = result.messages;
-      session.messages = result.messages || [];
-      // Show the model the run actually used; leave session.model unset so the
-      // next run resolves again (a model swapped in LM Studio is picked up).
-      if (result.metadata?.model) {
-        state.model = result.metadata.model;
-      }
-    } catch (err) {
-      pushLine(state, formatNotice(`run failed: ${err.message}`));
+      await work(currentAbort.signal);
     } finally {
       clearInterval(ticker);
       ticker = null;
@@ -278,17 +266,78 @@ export function runTui(firstPrompt, options) {
       runDone = null;
       settle();
       setRunning(state, false);
-      // Quit mid-run: the run was aborted, and a queued follow-up is dropped.
+      // Quit mid-run: the job was aborted, and a queued follow-up is dropped.
       if (!cleaned) {
         refreshSkills();
         refreshMentions();
         requestRender();
         const queued = dequeue(state);
         if (queued) {
-          startRun(queued);
+          startLine(queued);
         }
       }
     }
+  }
+
+  // A queued or first line: a `!` command or a prompt for the model.
+  function startLine(text) {
+    const command = parseShellLine(text);
+    if (command) {
+      startShell(text, command);
+      return;
+    }
+    startRun(text);
+  }
+
+  function startRun(prompt) {
+    return runJob(async () => {
+      echoPrompt(state, prompt);
+      // Remember the task prompt for /retry (but not the /compact
+      // meta-command, which isn't a task to re-run).
+      if (prompt !== '/compact') {
+        session.lastPrompt = prompt;
+      }
+      requestRender();
+      try {
+        // The model is told which known paths the prompt @mentions; the echo,
+        // history, queue, and /retry keep the text as typed.
+        const sent = prompt + mentionNote(prompt, state.mentions);
+        const result = await run(sent, buildRunOptions());
+        lastMessages = result.messages;
+        session.messages = result.messages || [];
+        // Show the model the run actually used; leave session.model unset so
+        // the next run resolves again (a model swapped in LM Studio is
+        // picked up).
+        if (result.metadata?.model) {
+          state.model = result.metadata.model;
+        }
+      } catch (err) {
+        pushLine(state, formatNotice(`run failed: ${err.message}`));
+      }
+    });
+  }
+
+  // The user's own command: shown, never sent to the model, and stopped by
+  // the same abort as a turn (its process group is killed).
+  function startShell(text, command) {
+    return runJob(async (signal) => {
+      echoPrompt(state, text);
+      setPhase(state, 'shell');
+      requestRender();
+      try {
+        const result = await runShell(command, options.cwd || '.', {
+          timeout: options.shellCommandTimeoutMs,
+          maxOutput: options.shellCommandMaxOutput,
+          signal,
+        });
+        for (const line of shellResultLines(result)) {
+          pushLine(state, line);
+        }
+      } catch (err) {
+        pushLine(state, formatNotice(`command failed: ${err.message}`));
+      }
+      setPhase(state, '');
+    });
   }
 
   function submit(prompt) {
@@ -297,7 +346,7 @@ export function runTui(firstPrompt, options) {
       requestRender();
       return;
     }
-    startRun(prompt);
+    startLine(prompt);
   }
 
   function resolveApproval(approved) {
@@ -472,9 +521,18 @@ export function runTui(firstPrompt, options) {
 
   // A slash command is dispatched locally (immediately, even mid-run, since it
   // acts on the session, not the model); anything else is a prompt for the
-  // model -- including an unknown /word, which is never swallowed.
+  // model -- including an unknown /word, which is never swallowed -- or, with
+  // a leading `!`, a shell command, which waits for the run slot like one.
   function submitLine(text) {
     rememberLine(text);
+    if (parseShellLine(text) === '') {
+      pushLine(
+        state,
+        formatNotice('type a command after ! to run it in the workspace'),
+      );
+      requestRender();
+      return;
+    }
     const outcome = dispatchCommand(text, state, session);
     if (!outcome.handled) {
       submit(text);
@@ -606,6 +664,9 @@ export function runTui(firstPrompt, options) {
   // Tab completes a partially-typed slash command in place (see
   // src/tui-commands.mjs completeCommand); a no-op for anything else.
   function completeInput() {
+    if (parseShellLine(state.input) !== null) {
+      return; // a shell command takes plain paths, not @mentions
+    }
     const mention = completeMention(state.input, state.cursor, state.mentions);
     if (mention) {
       setInput(state, mention.input, mention.cursor);

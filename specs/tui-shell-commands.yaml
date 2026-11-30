@@ -1,0 +1,85 @@
+name: tui-shell-commands
+status: implemented
+
+description: >
+  `!command` in the TUI input runs a shell command in the workspace and shows
+  its output in the scrollback, without a turn of the model. Checking
+  `git status`, running the tests, or peeking at a file between turns
+  otherwise means leaving the TUI (or a second terminal), and asking the
+  model to do it costs a turn, tokens, and a wait.
+
+  It is the user's own command, typed at the keyboard, so it is not a model
+  tool call: no approval prompt and no command safety checks. It does go
+  through the same runner as run_command (src/shell.mjs) so it gets the
+  curated environment, its own process group, a timeout, bounded output, and
+  cancellation.
+
+inputs:
+  shellCommandTimeoutMs:
+    type: number
+    required: false
+    description: >
+      Time a `!` command may run before it is stopped (its process group
+      killed). options.shellCommandTimeoutMs; default 10 minutes (the shell
+      runner's default), since `!npm test` can be slow and /stop or Ctrl-C
+      stop it sooner.
+  shellCommandMaxOutput:
+    type: number
+    required: false
+    description: >
+      Most characters kept from each of stdout and stderr; the rest is cut
+      with a `[truncated]` marker. options.shellCommandMaxOutput; default
+      50,000 (the shell runner's default).
+
+constraints:
+  - >
+    A submitted line whose first character is `!` is a shell command: the
+    rest of the line, trimmed, runs under /bin/sh -c in the workspace (--cwd).
+    A multi-line input is one script. A bare `!` runs nothing and prints a
+    usage notice. Only the first character counts -- `fix this!` is a prompt.
+  - >
+    The scrollback shows `! command` (styled like a prompt echo), then the
+    command's stdout, then its stderr, then `exit N` as a notice when the
+    exit code is not 0 (a timeout or cancellation shows the runner's
+    message). `(no output)` stands in when it succeeds silently, so the
+    command visibly finished. Output is plain text: control characters and
+    escape sequences are removed, a `\r` keeps only what was written after it
+    on that line (progress bars), and tabs become spaces, so a command can't
+    corrupt the frame.
+  - >
+    The command and its output stay out of the conversation: the model
+    doesn't see them, and lastMessages, /history, /retry, and the context
+    meter are untouched. (Sending them along is a possible follow-up; output
+    can be large, and small local models have little context to spare.)
+  - >
+    A `!` command takes the same single run slot as a model turn. While one
+    runs the header shows `▸ shell` with the elapsed time; a line submitted
+    meanwhile -- prompt or `!` command -- is queued in the usual single slot
+    and starts when it finishes, and a `!` command submitted during a model
+    turn is queued the same way, so output never interleaves. /stop, Ctrl-C,
+    and quitting stop it exactly as they stop a turn: the command's process
+    group is killed (specs/cancel.yaml). It counts as running for the slash
+    commands declined mid-run (/compact, /clear, /retry, /model, /test).
+  - >
+    The line goes into prompt history (Ctrl+P recalls it) like any other
+    submission, but not into /retry's last prompt.
+  - >
+    While the input starts with `!` the hint row reads as a shell hint
+    instead of the usual keys, and `@` mention suggestions and Tab completion
+    are off (a shell command wants plain paths, not `@path`).
+
+tests:
+  unit:
+    - parseShellLine returns the command for a leading !, an empty command for a bare !, and null otherwise
+    - shellOutputLines strips control characters and escapes, keeps the text after a carriage return, expands tabs, and drops the trailing newline
+    - shellResultLines shows stdout, stderr, the exit code when it is not 0, and (no output) for a silent success
+    - the hint row shows the shell hint and no @ suggestions while the input starts with !
+    - "!command in the running TUI shows its output and exit code, never calls the model, and goes into history"
+    - a prompt submitted while a !command runs is queued and starts after it
+    - /stop kills a running !command
+
+deliverables:
+  - src/tui-shell.mjs (parsing and output formatting)
+  - the run-slot wiring in src/tui.mjs, the hint in src/tui-render.mjs
+  - test/tui-shell.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

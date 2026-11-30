@@ -115,8 +115,8 @@ constraints:
     TUI-local equivalent of `kodr replay`. Effect start-run with the prompt. A
     no-op notice when there is no prior prompt; rejected while busy."
   - >
-    "/stop (/cancel): abort the in-flight run via the AbortSignal path
-    (specs/cancel.yaml) without leaving the TUI. Effect cancel-run while
+    "/stop (/cancel): abort the in-flight run, or a running `!` command, via
+    the AbortSignal path (specs/cancel.yaml) without leaving the TUI. Effect cancel-run while
     running; a no-op notice when idle."
   - >
     "/model [id]: with no argument, print the current model; with an id, set the
