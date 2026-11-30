@@ -1,0 +1,71 @@
+name: tui-turn-changes
+status: implemented
+
+description: >
+  After each TUI turn, one scrollback line says which files the turn changed
+  and by how much -- `changed src/a.mjs +10 −1 · notes.md +5 new`. The tool
+  lines scroll past quickly and a run_command that rewrote files says nothing
+  about them, so "what did that turn just touch?" otherwise needs /diff, which
+  shows the whole session's changes, not the last turn's.
+
+inputs:
+  turnSummaryMaxFiles:
+    type: number
+    required: false
+    description: >
+      Most files named on the line; the rest are counted as `+N more`.
+      options.turnSummaryMaxFiles; default 8.
+  turnSummaryTimeoutMs:
+    type: number
+    required: false
+    description: >
+      Time allowed for each git call the summary makes; a call that fails or
+      times out drops the counts (names only) or the line, never the turn.
+      options.turnSummaryTimeoutMs; default 5000ms.
+
+constraints:
+  - >
+    Before a turn (not /compact) the TUI snapshots the workspace in git
+    without changing it: `git stash create`, which writes a commit object of
+    the working tree but touches no ref, file, or stash list, or HEAD when
+    there is nothing to stash; plus the list of untracked, not-ignored files
+    (`git ls-files --others --exclude-standard`). Outside a git repository,
+    or with no commits, or when git fails, there is no snapshot.
+  - >
+    After the turn -- finished, failed, or stopped, since a stopped turn's
+    partial edits are exactly what you want to see -- the changed files are:
+    tracked files that differ from the snapshot (`git diff --numstat
+    --relative --no-renames <snapshot>`, paths relative to the workspace),
+    with their added and removed lines; files untracked now that weren't
+    before, as new, with their line count (none for a file over 1MB or past
+    the first 50 new files, so unpacking thousands of files doesn't read
+    them all, and `binary` for one with a NUL byte); and any other path in the run's
+    filesChanged that is untracked, by name only. A file written back
+    unchanged isn't listed, and neither is anything under `.kodr/` -- kodr's
+    own run records and history, written every turn when `.kodr/` isn't
+    ignored. Changes made outside the model during the turn (in an editor)
+    are counted too: the snapshot can't tell them apart.
+  - >
+    Without a snapshot the line lists the run's filesChanged (write_file,
+    edit_file, and run_command's own before/after comparison) by name.
+  - >
+    The line is `changed` then each file as `path +A −R` (dim name, green
+    added, red removed), `new` after a new file's count, separated by ` · `;
+    past turnSummaryMaxFiles files, `+N more`. Files are listed in path
+    order. A turn that changed nothing prints no line. It is display only:
+    nothing is sent to the model.
+
+tests:
+  unit:
+    - formatTurnChanges lists files with added and removed counts, marks new and binary files, and caps the list
+    - formatTurnChanges returns nothing when no file changed
+    - turnChanges counts a turn's edits to tracked files against the snapshot, not changes from before the turn
+    - turnChanges lists new untracked files with their line counts and leaves unchanged rewrites and .kodr/ out
+    - turnChanges falls back to filesChanged names outside a git repository
+    - a turn in the running TUI that writes a file prints the changed-files line
+
+deliverables:
+  - src/turn-changes.mjs (snapshot, changes, formatting)
+  - the before/after wiring in src/tui.mjs
+  - test/turn-changes.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

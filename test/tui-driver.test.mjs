@@ -931,6 +931,63 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('a turn in the running TUI that writes a file prints the changed-files line', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-turn-changes-'));
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":"{\\"path\\":\\"notes.md\\",\\"content\\":\\"a\\\\nb\\\\n\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"wrote it"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    try {
+      spawnSync('git', ['init', '-q'], { cwd });
+      await writeFile(join(cwd, 'README.md'), 'hi\n');
+      spawnSync(
+        'git',
+        [
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.invalid',
+          'commit',
+          '-q',
+          '--allow-empty',
+          '-m',
+          'init',
+        ],
+        { cwd },
+      );
+      const io = makeIo();
+      const done = runTui('write the notes', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      // Only the turn's file: not README.md (untracked before), nor the
+      // run record kodr writes under .kodr/.
+      await waitFor(() => io.frame().includes('changed notes.md +2 new'), 5000);
+      assert.ok(
+        !io.frame().includes('README.md +'),
+        'a file untracked before the turn and untouched is not listed',
+      );
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('settleWithin reports whether a promise settled before the timeout', async () => {
     assert.equal(await settleWithin(Promise.resolve(), 50), true);
     assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);

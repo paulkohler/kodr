@@ -72,6 +72,11 @@ import {
   setRunning,
   takeInput,
 } from './tui-state.mjs';
+import {
+  formatTurnChanges,
+  snapshotTurn,
+  turnChanges,
+} from './turn-changes.mjs';
 
 // How long a first Ctrl-C waits for a confirming second press before standing
 // down. Overridable per session via options.quitConfirmMs.
@@ -104,6 +109,8 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   shellCommandTimeoutMs?: number,
  *   shellCommandMaxOutput?: number,
  *   shellContextMaxChars?: number,
+ *   turnSummaryMaxFiles?: number,
+ *   turnSummaryTimeoutMs?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -321,10 +328,16 @@ export function runTui(firstPrompt, options) {
       echoPrompt(state, prompt);
       // Remember the task prompt for /retry (but not the /compact
       // meta-command, which isn't a task to re-run).
-      if (prompt !== '/compact') {
+      const isTask = prompt !== '/compact';
+      if (isTask) {
         session.lastPrompt = prompt;
       }
       requestRender();
+      let snapshot = null;
+      if (isTask) {
+        snapshot = await snapshotTurn(options.cwd || '.', summaryOptions());
+      }
+      let filesChanged = [];
       try {
         // The model is told which known paths the prompt @mentions and what
         // `!` commands ran; the echo, history, queue, and /retry keep the
@@ -332,6 +345,7 @@ export function runTui(firstPrompt, options) {
         const result = await run(promptToSend(prompt), buildRunOptions());
         lastMessages = result.messages;
         session.messages = result.messages || [];
+        filesChanged = result.filesChanged || [];
         // Show the model the run actually used; leave session.model unset so
         // the next run resolves again (a model swapped in LM Studio is
         // picked up).
@@ -341,7 +355,37 @@ export function runTui(firstPrompt, options) {
       } catch (err) {
         pushLine(state, formatNotice(`run failed: ${err.message}`));
       }
+      if (isTask) {
+        await showTurnChanges(snapshot, filesChanged);
+      }
     });
+  }
+
+  function summaryOptions() {
+    return { timeoutMs: options.turnSummaryTimeoutMs };
+  }
+
+  // The files the turn changed (specs/tui-turn-changes.yaml), also after a
+  // failed or stopped turn; skipped once the TUI has quit.
+  async function showTurnChanges(snapshot, filesChanged) {
+    if (cleaned) {
+      return;
+    }
+    try {
+      const changes = await turnChanges(
+        options.cwd || '.',
+        snapshot,
+        filesChanged,
+        summaryOptions(),
+      );
+      const line = formatTurnChanges(changes, options.turnSummaryMaxFiles);
+      if (line && !cleaned) {
+        pushLine(state, line);
+        requestRender();
+      }
+    } catch (err) {
+      pushLine(state, formatNotice(`changed files unknown: ${err.message}`));
+    }
   }
 
   // The user's own command: shown, held for the next prompt unless it is

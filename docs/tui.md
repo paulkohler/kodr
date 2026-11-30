@@ -20,6 +20,13 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Multi-turn by default.** A follow-up continues the _same_ conversation
   (the same mechanism as [continuation](usage.md#continue-a-conversation)) —
   no need to restate context.
+- **What each turn changed.** After a turn, one line lists the files it
+  changed with their line counts — `changed src/app.mjs +10 −1 · notes.md +5
+  new` — including files a `run_command` rewrote, and even when the turn was
+  stopped part-way. In a git repository the counts come from a snapshot taken
+  just before the turn (`git stash create`, which changes nothing), so edits
+  you had already made don't count; elsewhere it lists the file names.
+  `/diff` still shows the whole session.
 - **Context meter.** The header shows the last call's tokens and how full the
   context window is (`12450 in / 210 out · 38% ctx`), turning yellow from 60%
   and red from 80%, where the next turn compacts. `/context` has the detail.
