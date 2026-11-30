@@ -71,6 +71,7 @@ import {
   setQuitPending,
   setRunning,
   takeInput,
+  toggleExpanded,
 } from './tui-state.mjs';
 import {
   formatTurnChanges,
@@ -111,6 +112,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   shellContextMaxChars?: number,
  *   turnSummaryMaxFiles?: number,
  *   turnSummaryTimeoutMs?: number,
+ *   toolOutputMaxLines?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -217,7 +219,9 @@ export function runTui(firstPrompt, options) {
     }, 16);
   }
 
-  const reporter = createTuiReporter(state, requestRender);
+  const reporter = createTuiReporter(state, requestRender, {
+    toolOutputMaxLines: options.toolOutputMaxLines,
+  });
 
   // Skill names for /help and the slash autocomplete
   // (specs/tui-slash-commands.yaml). Re-read after every run so a skill added
@@ -503,6 +507,12 @@ export function runTui(firstPrompt, options) {
       standDownQuit();
     }
     if (handleScrollKey(key)) {
+      return;
+    }
+    // Any time, even at an approval prompt (specs/tui-tool-output.yaml).
+    if (key.ctrl && key.name === 'o') {
+      toggleExpanded(state);
+      requestRender();
       return;
     }
     if (state.approval) {

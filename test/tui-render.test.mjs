@@ -14,9 +14,11 @@ import {
 import {
   createTuiState,
   pushLine,
+  pushLineWithDetails,
   setApproval,
   setPhase,
   setRunning,
+  toggleExpanded,
 } from '../src/tui-state.mjs';
 
 const RED = '\x1b[31m';
@@ -352,6 +354,76 @@ describe('renderFrame', () => {
       'search: tesx · no match · esc: cancel',
     );
     assert.ok(frame.includes(`${YELLOW}search: tesx · no match`));
+  });
+
+  it('pushLine with details shows them only in the expanded view', () => {
+    const state = createTuiState();
+    pushLineWithDetails(state, 'tool summary', ['detail one', 'detail two']);
+    pushLineWithDetails(state, 'no details', []);
+    pushLine(state, 'after');
+    const wide = { rows: 20, cols: 120 };
+    const collapsed = frameRows(renderFrame(state, wide, 0));
+    assert.ok(collapsed.includes('tool summary'));
+    assert.ok(!collapsed.includes('detail one'));
+    toggleExpanded(state);
+    const rows = frameRows(renderFrame(state, wide, 0));
+    const at = rows.indexOf('tool summary');
+    assert.deepEqual(rows.slice(at, at + 5), [
+      'tool summary',
+      'detail one',
+      'detail two',
+      'no details',
+      'after',
+    ]);
+    pushLineWithDetails(state, 'later call', ['later detail']);
+    assert.ok(
+      frameRows(renderFrame(state, wide, 0)).includes('later detail'),
+      'new output lands in the expanded view too',
+    );
+    toggleExpanded(state);
+    assert.ok(!frameRows(renderFrame(state, wide, 0)).includes('later detail'));
+  });
+
+  it('toggling the view keeps a scrolled-up reading position on the same line', () => {
+    const state = createTuiState();
+    for (let i = 0; i < 20; i += 1) {
+      if (i === 5) {
+        pushLineWithDetails(state, 'line 5', ['d1', 'd2', 'd3']);
+      } else {
+        pushLine(state, `line ${i}`);
+      }
+    }
+    toggleExpanded(state);
+    assert.equal(state.scrollAnchor, null, 'following stays following');
+    toggleExpanded(state);
+
+    state.scrollAnchor = { line: 5, column: 0 };
+    toggleExpanded(state);
+    assert.deepEqual(state.scrollAnchor, { line: 5, column: 0 });
+    state.scrollAnchor = { line: 12, column: 0 };
+    toggleExpanded(state);
+    assert.deepEqual(state.scrollAnchor, { line: 9, column: 0 });
+    toggleExpanded(state);
+    assert.deepEqual(state.scrollAnchor, { line: 12, column: 0 });
+    state.scrollAnchor = { line: 7, column: 40 }; // on detail d2
+    toggleExpanded(state);
+    assert.deepEqual(
+      state.scrollAnchor,
+      { line: 5, column: 0 },
+      'a detail line maps back to its tool line',
+    );
+    const top = frameRows(renderFrame(state, { rows: 10, cols: 80 }, 0))[1];
+    assert.equal(top, 'line 5');
+  });
+
+  it('the hint row shows ctrl-o: collapse while expanded', () => {
+    const state = createTuiState();
+    const wide = { rows: 20, cols: 120 };
+    toggleExpanded(state);
+    assert.match(
+      frameRows(renderFrame(state, wide, 0)).at(-1),
+      /^ctrl-o: collapse · enter: send/,
+    );
   });
 
   it('the hint row shows esc: stop while a run is active', () => {

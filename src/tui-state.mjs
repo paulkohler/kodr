@@ -16,6 +16,8 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {string} status
  * @property {string[]} scrollback
  * @property {{ line: number, column: number }|null} scrollAnchor
+ * @property {Map<number, string[]>} details - Expanded-view lines under a scrollback line
+ * @property {boolean} expanded - Whether Ctrl+O's expanded view is showing
  * @property {string} stream
  * @property {string} input
  * @property {number} cursor
@@ -59,8 +61,13 @@ export function createTuiState(init = {}) {
     status: 'idle',
     // Scrollback holds logical (unwrapped) lines; wrapping happens at render.
     scrollback: [],
-    // Null follows live output; otherwise retain a logical reading position.
+    // Null follows live output; otherwise retain a logical reading position
+    // in the view that is showing.
     scrollAnchor: null,
+    // Tool output under its summary line, shown by Ctrl+O
+    // (specs/tui-tool-output.yaml), keyed by scrollback index.
+    details: new Map(),
+    expanded: false,
     // In-progress streamed assistant text, not yet flushed into scrollback.
     stream: '',
     input: '',
@@ -107,6 +114,98 @@ export function createTuiState(init = {}) {
  */
 export function pushLine(state, line) {
   state.scrollback.push(line);
+}
+
+/**
+ * Append a line with detail lines that only the expanded view shows.
+ * @param {TuiState} state
+ * @param {string} line
+ * @param {string[]} details
+ */
+export function pushLineWithDetails(state, line, details) {
+  if (details.length > 0) {
+    state.details.set(state.scrollback.length, details);
+  }
+  state.scrollback.push(line);
+}
+
+// Expanded views, built incrementally per scrollback array (append-only).
+const expandedCache = new WeakMap();
+
+/**
+ * The scrollback with each line's details under it, and where each
+ * scrollback line landed in it.
+ * @param {TuiState} state
+ * @returns {{ lines: string[], index: number[] }}
+ */
+export function expandedView(state) {
+  let view = expandedCache.get(state.scrollback);
+  if (!view || view.index.length > state.scrollback.length) {
+    view = { lines: [], index: [] };
+    expandedCache.set(state.scrollback, view);
+  }
+  for (let i = view.index.length; i < state.scrollback.length; i += 1) {
+    view.index.push(view.lines.length);
+    view.lines.push(state.scrollback[i]);
+    for (const detail of state.details.get(i) || []) {
+      view.lines.push(detail);
+    }
+  }
+  return view;
+}
+
+/**
+ * The logical lines of the view that is showing.
+ * @param {TuiState} state
+ * @returns {string[]}
+ */
+export function viewLines(state) {
+  if (state.expanded) {
+    return expandedView(state).lines;
+  }
+  return state.scrollback;
+}
+
+/**
+ * Ctrl+O: switch views, keeping a scrolled-up reading position on the same
+ * line (a detail line maps to the line it belongs to).
+ * @param {TuiState} state
+ */
+export function toggleExpanded(state) {
+  const { index } = expandedView(state);
+  const anchor = state.scrollAnchor;
+  state.expanded = !state.expanded;
+  if (!anchor) {
+    return;
+  }
+  if (state.expanded) {
+    state.scrollAnchor = {
+      line: index[anchor.line] ?? anchor.line,
+      column: anchor.column,
+    };
+    return;
+  }
+  const owner = ownerLine(index, anchor.line);
+  let column = 0;
+  if (index[owner] === anchor.line) {
+    column = anchor.column;
+  }
+  state.scrollAnchor = { line: owner, column };
+}
+
+// The last scrollback line placed at or before an expanded-view line.
+function ownerLine(index, line) {
+  let lo = 0;
+  let hi = index.length;
+  while (lo + 1 < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (index[mid] <= line) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
 }
 
 /**

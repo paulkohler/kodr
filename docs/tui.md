@@ -20,6 +20,12 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Multi-turn by default.** A follow-up continues the _same_ conversation
   (the same mechanism as [continuation](usage.md#continue-a-conversation)) —
   no need to restate context.
+- **Full tool output (Ctrl+O).** Tool calls show as one-line summaries
+  (`-> ok exit 1`). **Ctrl+O** expands them in place: each call's command
+  output, file contents, written content, or edit (`-` old / `+` new lines)
+  appears under its line, up to 200 lines per call (`toolOutputMaxLines`).
+  Scroll up to a call and press Ctrl+O to see its output right there; press
+  it again to collapse. It works mid-run and at an approval prompt.
 - **What each turn changed.** After a turn, one line lists the files it
   changed with their line counts — `changed src/app.mjs +10 −1 · notes.md +5
   new` — including files a `run_command` rewrote, and even when the turn was

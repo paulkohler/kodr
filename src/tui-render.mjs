@@ -11,6 +11,7 @@
 import { COMPACTION_THRESHOLD } from './compact.mjs';
 import { activeMention, matchMentions } from './mentions.mjs';
 import { matchCommands } from './tui-commands.mjs';
+import { viewLines } from './tui-state.mjs';
 
 const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
@@ -246,23 +247,20 @@ export function contextMeter(state) {
   return ` ${DIM}·${RESET} ${color}${Math.round(share * 100)}% ctx${RESET}`;
 }
 
-// Scrollback is append-only. Cache completed lines without changing render state.
+// Scrollback is append-only. Cache completed lines without changing render
+// state, per view (the scrollback, or Ctrl+O's expanded copy of it).
 const wrapCache = new WeakMap();
 
 function wrappedOutput(state, cols) {
-  let cache = wrapCache.get(state);
-  if (
-    !cache ||
-    cache.cols !== cols ||
-    cache.source !== state.scrollback ||
-    cache.offsets.length > state.scrollback.length
-  ) {
-    cache = { cols, source: state.scrollback, offsets: [], rows: [] };
-    wrapCache.set(state, cache);
+  const source = viewLines(state);
+  let cache = wrapCache.get(source);
+  if (!cache || cache.cols !== cols || cache.offsets.length > source.length) {
+    cache = { cols, offsets: [], rows: [] };
+    wrapCache.set(source, cache);
   }
-  for (let i = cache.offsets.length; i < state.scrollback.length; i += 1) {
+  for (let i = cache.offsets.length; i < source.length; i += 1) {
     cache.offsets.push(cache.rows.length);
-    for (const row of wrapAnsi(state.scrollback[i], cols)) {
+    for (const row of wrapAnsi(source[i], cols)) {
       cache.rows.push(row);
     }
   }
@@ -484,6 +482,10 @@ function hintLines(state, cols, maxRows) {
   let first = 'enter: send';
   if (state.running) {
     first = 'esc: stop';
+  }
+  // Ctrl+O's expanded view says how to leave it (specs/tui-tool-output.yaml).
+  if (state.expanded) {
+    first = `ctrl-o: collapse · ${first}`;
   }
   return [
     `${DIM}${first} · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,

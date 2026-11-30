@@ -988,6 +988,48 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\\"command\\":\\"echo detail-$((40+2))\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"ran it"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('run it', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ran it'), 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      assert.doesNotMatch(io.frame(), /detail-42/, 'collapsed by default');
+      io.stdin.write('\x0f'); // Ctrl+O
+      await waitFor(() => io.frame().includes('ctrl-o: collapse'));
+      assert.match(io.frame(), /exit 0\s*│ detail-42/);
+      io.stdin.write('\x0f');
+      await waitFor(() => !io.frame().includes('ctrl-o: collapse'));
+      assert.doesNotMatch(io.frame(), /detail-42/);
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('settleWithin reports whether a promise settled before the timeout', async () => {
     assert.equal(await settleWithin(Promise.resolve(), 50), true);
     assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);

@@ -1,0 +1,65 @@
+name: tui-tool-output
+status: implemented
+
+description: >
+  Ctrl+O in the TUI switches the output pane between the usual view, where
+  each tool call is a one-line summary (`-> ok 42 lines`), and an expanded
+  view with what each call actually saw or did under its summary line: a
+  command's output, a file's contents, an edit's old and new text. When the
+  model says "the tests fail" you otherwise can't see what it saw without
+  asking it, or rerunning the command yourself.
+
+inputs:
+  toolOutputMaxLines:
+    type: number
+    required: false
+    description: >
+      Most lines kept per tool call for the expanded view: the first and last
+      half, with a `… N lines hidden …` line between. Bounds what a long
+      session holds in memory. options.toolOutputMaxLines; default 200.
+
+constraints:
+  - >
+    For each tool result the TUI keeps detail lines beside its summary line:
+    run_command -- stdout then stderr; read_file -- the content returned;
+    write_file -- the content written; edit_file -- old_string lines marked
+    `-` (red) then new_string lines marked `+` (green); list_files -- one
+    path per line; search -- `file:line: text`; view_image -- nothing (its
+    result is the image data); any other tool -- its result as indented
+    JSON. An error result has no details: the summary already
+    shows the error. Every detail line is cleaned like `!` command output
+    (specs/tui-shell-commands.yaml) -- model and command text can carry
+    escape sequences that would corrupt the frame -- and drawn after a dim
+    `│` gutter.
+  - >
+    Ctrl+O toggles the expanded view at any time: idle, mid-run, during an
+    approval prompt (the moment you most want to see what came before), and
+    while searching history. The expanded view is the scrollback with each
+    result's details under its line; new output streams into whichever view
+    is showing. It is a view only: nothing changes in the conversation or
+    what the model sees.
+  - >
+    Toggling keeps the reading position: while following live output it
+    still follows; while scrolled up, the same line stays at the top (a
+    detail line maps back to the summary line it belongs to). So scrolling
+    up to a tool call and pressing Ctrl+O shows that call's output right
+    there.
+  - >
+    While the expanded view is on, the hint row starts with
+    `ctrl-o: collapse`.
+
+tests:
+  unit:
+    - toolDetailLines gives command output, file contents, written content, edits, file lists, search matches, and JSON for other tools, and nothing for an error
+    - toolDetailLines cleans escapes and keeps the head and tail of long output
+    - pushLine with details shows them only in the expanded view
+    - toggling the view keeps a scrolled-up reading position on the same line
+    - "the hint row shows ctrl-o: collapse while expanded"
+    - Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it
+
+deliverables:
+  - src/tui-tool-output.mjs (detail lines)
+  - details and the expanded view in src/tui-state.mjs and src/tui-render.mjs
+  - recording in src/tui-reporter.mjs, the key in src/tui.mjs
+  - test/tui-tool-output.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

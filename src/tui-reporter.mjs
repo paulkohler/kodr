@@ -20,16 +20,19 @@ import {
   flushStream,
   noteOnce,
   pushLine,
+  pushLineWithDetails,
   setPhase,
   setStatus,
 } from './tui-state.mjs';
+import { toolDetailLines } from './tui-tool-output.mjs';
 
 /**
  * @param {import('./tui-state.mjs').TuiState} state - TUI state (mutated)
  * @param {() => void} requestRender - Schedule a (throttled) redraw
+ * @param {{ toolOutputMaxLines?: number }} [options]
  * @returns {import('./reporter.mjs').Reporter}
  */
-export function createTuiReporter(state, requestRender) {
+export function createTuiReporter(state, requestRender, options = {}) {
   const render = requestRender || (() => {});
   // Buffered like the JSON reporter (src/reporter.mjs): streamed tokens
   // accumulate in state.stream, and any non-token event first flushes them
@@ -38,6 +41,7 @@ export function createTuiReporter(state, requestRender) {
   // tool_call). Assistant text is rendered from Markdown to ANSI as it flushes;
   // flush is a no-op when nothing is buffered.
   const flush = () => flushStream(state, renderMarkdown);
+  let lastArgs = null;
   const line = (text) => {
     flush();
     pushLine(state, text);
@@ -55,8 +59,24 @@ export function createTuiReporter(state, requestRender) {
     // The model started a call before its args finished streaming; the
     // toolCall line lands a moment later, so nothing to show yet.
     toolActivity: () => {},
-    toolCall: ({ name, args }) => line(formatToolCall(name, args)),
-    toolResult: ({ name, result }) => line(formatToolResult(name, result)),
+    toolCall: ({ name, args }) => {
+      // The loop reports each call's result right after the call, so the
+      // args are still the ones that result answers.
+      lastArgs = args;
+      line(formatToolCall(name, args));
+    },
+    // The summary, with the full output for Ctrl+O's expanded view
+    // (specs/tui-tool-output.yaml).
+    toolResult: ({ name, result }) => {
+      flush();
+      pushLineWithDetails(
+        state,
+        formatToolResult(name, result),
+        toolDetailLines(name, lastArgs, result, options.toolOutputMaxLines),
+      );
+      lastArgs = null;
+      render();
+    },
     // Shown once per session -- a note repeated on a later turn (e.g. the
     // context-window notice emitted at the start of every run) isn't reprinted.
     notice: (text) => {
