@@ -22,6 +22,12 @@ export const PASTE_OFF = '\x1b[?2004l';
 // terminal that supports neither ignores both.
 export const KEYS_ON = '\x1b[>1u\x1b[>4;1m';
 export const KEYS_OFF = '\x1b[<u\x1b[>4;0m';
+// Focus reporting: the terminal sends CSI I / CSI O as its window gains or
+// loses focus (specs/tui-notify.yaml).
+export const FOCUS_ON = '\x1b[?1004h';
+export const FOCUS_OFF = '\x1b[?1004l';
+const FOCUS_IN = `${ESC}[I`;
+const FOCUS_OUT = `${ESC}[O`;
 
 /** Default cap on one paste's size, in characters. */
 // How long a lone ESC waits for more input before it is the Esc key
@@ -185,12 +191,14 @@ function translateCsi(seq) {
  * to onText unchanged. flush() expires an incomplete escape (never a paste).
  * With onEscape, the Esc key -- a kitty/modifyOtherKeys Esc, or a lone ESC
  * still pending at flush() -- goes there instead of onText
- * (specs/tui-esc-interrupt.yaml).
+ * (specs/tui-esc-interrupt.yaml). With onFocus, focus reports go there
+ * (true for in) and nowhere else (specs/tui-notify.yaml).
  * @param {(text: string) => void} onText
  * @param {(paste: { text: string } | { tooLarge: number }) => void} onPaste
  * @param {number} maxPaste
  * @param {number} [maxSequence] - Longer escape sequences are dropped
  * @param {() => void} [onEscape]
+ * @param {(focused: boolean) => void} [onFocus]
  */
 export function createKeyDecoder(
   onText,
@@ -198,6 +206,7 @@ export function createKeyDecoder(
   maxPaste,
   maxSequence = 128,
   onEscape = undefined,
+  onFocus = undefined,
 ) {
   let pending = '';
   let oversized = false;
@@ -270,6 +279,10 @@ export function createKeyDecoder(
     }
     if (seq === PASTE_START) {
       paste = { text: '', size: 0, tail: '' };
+      return;
+    }
+    if (onFocus && (seq === FOCUS_IN || seq === FOCUS_OUT)) {
+      onFocus(seq === FOCUS_IN);
       return;
     }
     const out = translateCsi(seq);
@@ -431,6 +444,11 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
       // 500ms waiting for a sequence.
       if (!closed) {
         onKey(ESC, { name: 'escape', sequence: ESC });
+      }
+    },
+    (focused) => {
+      if (!closed && options.onFocus) {
+        options.onFocus(focused);
       }
     },
   );

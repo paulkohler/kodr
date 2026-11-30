@@ -156,6 +156,10 @@ constraints:
     "/reasoning: toggle reasoning tokens; a no-op with a notice when the
     provider doesn't support it. Effect none."
   - >
+    "/notify: toggle the bell and desktop notification for long turns
+    (session.notify; specs/tui-notify.yaml). The notice names the new state.
+    Effect none. Works mid-run."
+  - >
     "/doctor: run the preflight checks (specs/doctor.yaml) and print the report
     inline. Effect doctor (the shell runs the checks). Read-only."
   - "/quit (/exit): leave the TUI cleanly -- the same teardown as Ctrl-C, which stops a running turn first (specs/tui.yaml). Effect quit."

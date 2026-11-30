@@ -35,6 +35,8 @@ import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
   attachTuiInput,
+  FOCUS_OFF,
+  FOCUS_ON,
   KEYS_OFF,
   KEYS_ON,
   MOUSE_OFF,
@@ -43,6 +45,7 @@ import {
   PASTE_OFF,
   PASTE_ON,
 } from './tui-input.mjs';
+import { DEFAULT_NOTIFY_AFTER_MS, notifySequence } from './tui-notify.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
 import { parseShellLine, shellNote, shellResultLines } from './tui-shell.mjs';
@@ -114,6 +117,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   turnSummaryMaxFiles?: number,
  *   turnSummaryTimeoutMs?: number,
  *   toolOutputMaxLines?: number,
+ *   notifyAfterMs?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -172,6 +176,12 @@ export function runTui(firstPrompt, options) {
   let runDone = null;
   let quitTimer = null;
   const quitConfirmMs = options.quitConfirmMs || QUIT_CONFIRM_MS;
+  // Long-turn notifications (specs/tui-notify.yaml): when the job holding
+  // the run slot started, and the window focus once the terminal reports it.
+  const notifyAfterMs = options.notifyAfterMs || DEFAULT_NOTIFY_AFTER_MS;
+  let jobStartedAt = 0;
+  let focusReported = false;
+  let focused = false;
 
   // Submitted lines, per workspace (specs/tui-prompt-history.yaml). Loaded
   // before the first prompt can be submitted; a bad file is one notice.
@@ -200,6 +210,7 @@ export function runTui(firstPrompt, options) {
     testCommand: options.testCommand,
     approveCommands: Boolean(options.approveCommands),
     mouse: Boolean(options.mouse),
+    notify: options.notifyAfterMs !== 0,
     reasoning: Boolean(options.reasoning),
     reasoningSupported: resolveProviderName(options.provider) === 'openrouter',
     contextWindow: options.contextWindow,
@@ -261,6 +272,9 @@ export function runTui(firstPrompt, options) {
 
   // A y/n question in the approval prompt; resolves { approved }.
   function ask(text, kind) {
+    if (kind === 'command') {
+      notifyIfAway('waiting for approval', text);
+    }
     return new Promise((resolve) => {
       approvalResolve = resolve;
       setApproval(state, text, kind);
@@ -283,12 +297,32 @@ export function runTui(firstPrompt, options) {
     };
   }
 
+  // Ring the bell and post a notification (specs/tui-notify.yaml) when the
+  // job has run long enough and the terminal hasn't said it has focus.
+  function notifyIfAway(event, subject) {
+    if (!session.notify || cleaned || (focusReported && focused)) {
+      return;
+    }
+    if (Date.now() - jobStartedAt < notifyAfterMs) {
+      return;
+    }
+    stdout.write(notifySequence(event, subject));
+  }
+
+  function onFocus(isFocused) {
+    focusReported = true;
+    focused = isFocused;
+  }
+
   // One job holds the run slot at a time -- a model turn or a `!` command
   // (specs/tui-shell-commands.yaml) -- sharing the busy flag, the abort that
-  // /stop, Ctrl-C, and quit use, and the single-slot queue.
-  async function runJob(work) {
+  // /stop, Ctrl-C, and quit use, and the single-slot queue. work returns
+  // true when it failed; with a subject, the job's end notifies.
+  async function runJob(work, subject = '') {
     busy = true;
+    jobStartedAt = Date.now();
     currentAbort = new AbortController();
+    const signal = currentAbort.signal;
     /** @type {(value?: unknown) => void} */
     let settle = () => {};
     runDone = new Promise((resolve) => {
@@ -296,8 +330,9 @@ export function runTui(firstPrompt, options) {
     });
     setRunning(state, true);
     ticker = setInterval(requestRender, 1000);
+    let failed = false;
     try {
-      await work(currentAbort.signal);
+      failed = Boolean(await work(signal));
     } finally {
       clearInterval(ticker);
       ticker = null;
@@ -308,6 +343,9 @@ export function runTui(firstPrompt, options) {
       setRunning(state, false);
       // Quit mid-run: the job was aborted, and a queued follow-up is dropped.
       if (!cleaned) {
+        if (subject) {
+          notifyIfAway(jobEvent(signal, failed), subject);
+        }
         refreshSkills();
         refreshMentions();
         requestRender();
@@ -357,6 +395,7 @@ export function runTui(firstPrompt, options) {
         snapshot = await snapshotTurn(options.cwd || '.', summaryOptions());
       }
       let filesChanged = [];
+      let failed = false;
       try {
         // The model is told which known paths the prompt @mentions and what
         // `!` commands ran; the echo, history, queue, and /retry keep the
@@ -372,12 +411,14 @@ export function runTui(firstPrompt, options) {
           state.model = result.metadata.model;
         }
       } catch (err) {
+        failed = true;
         pushLine(state, formatNotice(`run failed: ${err.message}`));
       }
       if (isTask) {
         await showTurnChanges(snapshot, filesChanged);
       }
-    });
+      return failed;
+    }, prompt);
   }
 
   function summaryOptions() {
@@ -504,6 +545,7 @@ export function runTui(firstPrompt, options) {
       echoPrompt(state, text);
       setPhase(state, 'shell');
       requestRender();
+      let failed = false;
       try {
         const result = await runShell(command, options.cwd || '.', {
           timeout: options.shellCommandTimeoutMs,
@@ -513,6 +555,7 @@ export function runTui(firstPrompt, options) {
         for (const line of shellResultLines(result)) {
           pushLine(state, line);
         }
+        failed = result.exitCode !== 0;
         if (shared && !signal.aborted) {
           heldCommands.push({ command, result });
           pushLine(
@@ -521,10 +564,12 @@ export function runTui(firstPrompt, options) {
           );
         }
       } catch (err) {
+        failed = true;
         pushLine(state, formatNotice(`command failed: ${err.message}`));
       }
       setPhase(state, '');
-    });
+      return failed;
+    }, command);
   }
 
   function submit(prompt) {
@@ -965,7 +1010,7 @@ export function runTui(firstPrompt, options) {
     stdin.pause();
     // Show cursor, reset scroll region, leave the alternate screen.
     stdout.write(
-      `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`,
+      `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}${FOCUS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`,
     );
     process.removeListener('SIGTERM', onTerm);
     process.removeListener('exit', cleanup);
@@ -1014,7 +1059,7 @@ export function runTui(firstPrompt, options) {
     (direction) => {
       scroll(direction * (options.wheelScrollLines ?? 3));
     },
-    { ...options, onPaste },
+    { ...options, onPaste, onFocus },
   );
   if (stdin.isTTY) {
     stdin.setRawMode(true);
@@ -1029,7 +1074,7 @@ export function runTui(firstPrompt, options) {
   // Paste and key-reporting modes go on inside the alternate screen: the
   // kitty protocol keeps a separate flag stack per screen.
   stdout.write(
-    `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}`,
+    `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}${FOCUS_ON}`,
   );
   draw();
   refreshSkills();
@@ -1099,6 +1144,17 @@ function isWordRightKey(key) {
     (key.name === 'right' && (key.meta || key.ctrl)) ||
     (key.name === 'f' && key.meta && !key.ctrl)
   );
+}
+
+// What a finished job's notification says happened.
+function jobEvent(signal, failed) {
+  if (signal.aborted) {
+    return 'stopped';
+  }
+  if (failed) {
+    return 'failed';
+  }
+  return 'finished';
 }
 
 function plural(count) {

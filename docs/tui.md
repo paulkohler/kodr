@@ -53,6 +53,14 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   that don't speak the kitty keyboard protocol, kodr waits 100ms after a lone
   Esc to tell it apart from an Option+key sequence
   (`escapeKeyTimeoutMs`).
+- **A bell when a long turn needs you.** When a turn or `!` command that has
+  run for 30 seconds or more finishes (or stops, or fails), or stops to ask
+  for a command approval, kodr rings the terminal bell and posts a desktop
+  notification (`kodr: finished -- fix the tests`) in terminals that show
+  OSC 9 notifications: iTerm2, kitty, WezTerm, and Ghostty. Nothing fires
+  while the terminal reports that kodr's window has focus, since you're
+  watching. `/notify` turns it off or on for the session; `notifyAfterMs`
+  sets the threshold (0 turns it off).
 - **One run at a time.** Type a follow-up while a run is active and it's
   _queued_ (a single slot, shown in the header); it starts automatically when
   the current turn finishes.
@@ -190,6 +198,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/approve`              | Toggle per-command approval on or off mid-session              |
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |
 | `/reasoning`            | Toggle reasoning tokens (where the provider supports it)       |
+| `/notify`               | Toggle the bell and notification when a long turn needs you    |
 | `/doctor`               | Run the preflight checks inline                                |
 | `/quit`, `/exit`        | Leave the TUI, stopping a running turn (like Ctrl-C twice)     |
 

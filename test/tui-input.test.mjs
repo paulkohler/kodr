@@ -218,6 +218,36 @@ describe('TUI paste and modified-key input', () => {
     assert.deepEqual(text, ['\x1b\x1b']);
   });
 
+  it('the key decoder reports focus in and out and passes nothing on for them', () => {
+    const text = [];
+    const focus = [];
+    const decoder = createKeyDecoder(
+      (value) => text.push(value),
+      () => {},
+      1000,
+      128,
+      () => {},
+      (focused) => focus.push(focused),
+    );
+    decoder.write('a\x1b[Ob\x1b');
+    decoder.write('[Ic');
+    assert.deepEqual(focus, [false, true]);
+    assert.deepEqual(text, ['a', 'b', 'c']);
+    const stdin = new PassThrough();
+    const keys = [];
+    const seen = [];
+    const detach = attachTuiInput(
+      stdin,
+      (str, key) => keys.push(key.name || str),
+      () => {},
+      { onFocus: (focused) => seen.push(focused) },
+    );
+    stdin.write('\x1b[Ox\x1b[I');
+    detach();
+    assert.deepEqual(seen, [false, true]);
+    assert.deepEqual(keys, ['x']);
+  });
+
   it('an ESC followed by more input stays a sequence or Alt+key, not an Esc press', () => {
     const text = [];
     let escapes = 0;

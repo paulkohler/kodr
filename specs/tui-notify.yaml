@@ -1,0 +1,58 @@
+name: tui-notify
+status: implemented
+
+description: >
+  When a long TUI turn finishes, or stops to ask for a command approval,
+  while you are looking elsewhere, kodr rings the terminal bell and posts a
+  desktop notification. A local model can take minutes per turn, so you
+  switch to another window -- and then either check back too early and
+  often, or come back long after it finished or sat waiting on a y/n.
+
+inputs:
+  notifyAfterMs:
+    type: number
+    required: false
+    description: >
+      How long a turn or `!` command must have been running before its end
+      (or an approval prompt) notifies. options.notifyAfterMs; default
+      30000ms; 0 turns notifications off for the session.
+
+constraints:
+  - >
+    A notification is the BEL character (terminals flag the tab or bounce
+    the dock; tmux marks the window) followed by OSC 9 with a short message
+    (`ESC ] 9 ; text BEL`), which iTerm2, kitty, WezTerm, and Ghostty show as
+    a desktop notification and other terminals ignore. The message is
+    `kodr: finished`, `kodr: stopped`, `kodr: failed`, or `kodr: waiting for
+    approval`, then ` -- ` and the start of the prompt or command (control
+    characters removed, at most 60 characters), so several sessions can be
+    told apart.
+  - >
+    It fires when a turn or `!` command ends -- finished, failed, or stopped
+    by Esc or /stop -- and when a run_command approval prompt appears, if the
+    job has been running for at least notifyAfterMs by then. Quitting never
+    notifies, and neither does /undo's own question.
+  - >
+    The TUI turns on focus reporting (`CSI ? 1004 h`, off again at exit).
+    The focus-in and focus-out reports (`CSI I`, `CSI O`) are consumed by the
+    input decoder and never reach the input line. While the terminal
+    reports that kodr's window has focus, nothing fires -- you are watching.
+    A terminal that never reports focus is treated as unfocused, so it
+    still notifies.
+  - >
+    /notify toggles notifications for the session, with a notice naming the
+    new state. It works mid-run.
+
+tests:
+  unit:
+    - notifySequence is BEL then OSC 9 with the message, control characters removed and the subject clipped
+    - the key decoder reports focus in and out and passes nothing on for them
+    - /notify toggles notifications and names the new state
+    - a long turn in the running TUI notifies when it finishes, and a turn while the terminal has focus does not
+    - an approval prompt in a long turn notifies
+
+deliverables:
+  - src/tui-notify.mjs (the sequence)
+  - focus decoding in src/tui-input.mjs, the timing in src/tui.mjs, /notify in src/tui-commands.mjs
+  - test/tui-notify.test.mjs, test/tui-input.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

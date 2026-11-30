@@ -39,6 +39,7 @@ export function echoPrompt(state, text) {
  * @property {string} [testCommand] - Verify command (mutable via /test)
  * @property {boolean} approveCommands - Command-approval toggle (/approve)
  * @property {boolean} [mouse] - Mouse-capture toggle (/mouse)
+ * @property {boolean} [notify] - Long-turn notifications toggle (/notify)
  * @property {boolean} reasoning - Reasoning-tokens toggle (/reasoning)
  * @property {boolean} reasoningSupported - Whether the provider supports it
  * @property {number} [contextWindow] - Configured window, if any (/context)
@@ -122,6 +123,11 @@ export const COMMANDS = [
     names: ['reasoning'],
     summary: 'toggle reasoning tokens',
     run: cmdReasoning,
+  },
+  {
+    names: ['notify'],
+    summary: 'toggle the bell and notification when a long turn needs you',
+    run: cmdNotify,
   },
   { names: ['doctor'], summary: 'run preflight checks', run: cmdDoctor },
   { names: ['quit', 'exit'], summary: 'leave the TUI', run: cmdQuit },
@@ -428,6 +434,20 @@ function cmdReasoning(state, _arg, session) {
   }
   session.reasoning = !session.reasoning;
   note(state, `reasoning ${onOff(session.reasoning)}`);
+  return { effect: 'none' };
+}
+
+// specs/tui-notify.yaml
+function cmdNotify(state, _arg, session) {
+  session.notify = !session.notify;
+  if (session.notify) {
+    note(
+      state,
+      'notifications on: a long turn rings the bell when it ends or asks for approval while you look elsewhere',
+    );
+  } else {
+    note(state, 'notifications off');
+  }
   return { effect: 'none' };
 }
 

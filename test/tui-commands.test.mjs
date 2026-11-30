@@ -19,6 +19,7 @@ function makeSession(overrides = {}) {
     testCommand: undefined,
     approveCommands: false,
     mouse: false,
+    notify: true,
     reasoning: false,
     reasoningSupported: false,
     contextWindow: undefined,
@@ -291,6 +292,17 @@ describe('dispatchCommand', () => {
     dispatchCommand('/model other', state, session);
     assert.equal(session.model, 'gemma');
     assert.match(plain(state).join('\n'), /unavailable while a run is active/);
+  });
+
+  it('/notify toggles notifications and names the new state', () => {
+    const state = createTuiState();
+    const session = makeSession({ notify: true });
+    dispatchCommand('/notify', state, session);
+    assert.equal(session.notify, false);
+    assert.match(plain(state).join('\n'), /notifications off/);
+    dispatchCommand('/notify', state, session);
+    assert.equal(session.notify, true);
+    assert.match(plain(state).join('\n'), /notifications on: a long turn/);
   });
 
   it('/undo is rejected while a run is active', () => {

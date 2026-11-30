@@ -22,6 +22,8 @@ import { runTui, settleWithin } from '../src/tui.mjs';
 import {
   ALT_SCROLL_OFF,
   ALT_SCROLL_ON,
+  FOCUS_OFF,
+  FOCUS_ON,
   KEYS_OFF,
   KEYS_ON,
   MOUSE_OFF,
@@ -30,7 +32,7 @@ import {
   PASTE_ON,
 } from '../src/tui-input.mjs';
 
-const TEARDOWN = `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`;
+const TEARDOWN = `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}${FOCUS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`;
 
 /**
  * A fake stdin/stdout pair: write keystrokes to `stdin`, read rendered text via
@@ -119,12 +121,12 @@ describe('tui driver (in-process)', () => {
     io.stdin.write(`\x1b[M${String.fromCharCode(96, 37, 37)}`);
     await waitFor(() => io.frame().includes('2 lines below'));
     io.stdin.write('\x1b[5~');
-    await waitFor(() => io.frame().includes('/help, /?'));
+    await waitFor(() => io.frame().includes('/compact —'));
     io.stdin.write('\x1b[1;5F');
     await waitFor(() => !io.frame().includes('lines below'));
     io.stdin.write('\x1b[1;5H');
     await waitFor(() => io.frame().includes('lines below'));
-    io.stdin.write('\x1b[6~');
+    io.stdin.write('\x1b[6~\x1b[6~');
     await waitFor(() => !io.frame().includes('lines below'));
     // Ordinary Home/End still edit input, including after mouse navigation.
     io.stdin.write('\x1b[H!\x1b[F?');
@@ -292,6 +294,7 @@ describe('tui driver (in-process)', () => {
 
   it('lists the commands when you type /help, then quits cleanly', async () => {
     const io = makeIo();
+    Object.assign(io.stdout, { rows: 40, columns: 80 });
     const done = runTui('', {
       ...baseOptions,
       stdin: io.stdin,
@@ -1055,6 +1058,82 @@ describe('tui driver (in-process)', () => {
       io.stdin.write('n');
       await waitFor(() => io.frame().includes('undo cancelled'));
       assert.equal(readFileSync(join(cwd, 'notes.md'), 'utf8'), 'a\nb\n');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('a long turn in the running TUI notifies when it finishes, and a turn while the terminal has focus does not', async () => {
+    const model = await startStubModel(() => {}, writeNotesThenAnswer);
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-notify-'));
+    try {
+      const io = makeIo();
+      const done = runTui('write\x1bthe notes', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        notifyAfterMs: 1,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      assert.ok(io.raw().includes(FOCUS_ON), 'focus reporting on');
+      await waitFor(
+        () =>
+          io.raw().includes('\x07\x1b]9;kodr: finished -- write the notes\x07'),
+        5000,
+      );
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      const before = io.raw().split('\x1b]9;').length;
+      io.stdin.write('\x1b[I'); // the window has focus
+      io.stdin.write('again\r');
+      await waitFor(() => model.chats() === 3, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      assert.equal(io.raw().split('\x1b]9;').length, before, 'watching');
+      assert.doesNotMatch(io.frame(), /\[I/, 'the report is not typed');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('an approval prompt in a long turn notifies', async () => {
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\\"command\\":\\"echo hi\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-notify-approval-'));
+    try {
+      const io = makeIo();
+      const done = runTui('say hi', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        approveCommands: true,
+        notifyAfterMs: 1,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('run command:'), 5000);
+      assert.ok(
+        io.raw().includes('\x1b]9;kodr: waiting for approval -- echo hi\x07'),
+      );
+      io.stdin.write('n');
+      await waitFor(() => io.raw().includes('kodr: finished -- say hi'), 5000);
       io.stdin.write('/exit\r');
       await done;
     } finally {
