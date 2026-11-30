@@ -38,6 +38,7 @@ export function echoPrompt(state, text) {
  * @property {string} [model] - Chosen model id (--model or /model); unset resolves per run
  * @property {string} [testCommand] - Verify command (mutable via /test)
  * @property {boolean} approveCommands - Command-approval toggle (/approve)
+ * @property {Set<string>} [allowedCommands] - Commands answered `a` (always) at an approval
  * @property {boolean} [mouse] - Mouse-capture toggle (/mouse)
  * @property {boolean} [notify] - Long-turn notifications toggle (/notify)
  * @property {boolean} reasoning - Reasoning-tokens toggle (/reasoning)
@@ -110,7 +111,7 @@ export const COMMANDS = [
   },
   {
     names: ['approve'],
-    summary: 'toggle per-command approval',
+    summary: 'toggle per-command approval (/approve list | clear)',
     run: cmdApprove,
   },
   {
@@ -403,10 +404,33 @@ function cmdTest(state, arg, session) {
   return { effect: 'none' };
 }
 
-function cmdApprove(state, _arg, session) {
-  session.approveCommands = !session.approveCommands;
-  note(state, `command approval ${onOff(session.approveCommands)}`);
+// specs/tui-always-allow.yaml for list and clear.
+function cmdApprove(state, arg, session) {
+  const allowed = session.allowedCommands || new Set();
+  if (arg === 'list') {
+    listAllowed(state, allowed);
+  } else if (arg === 'clear') {
+    const count = allowed.size;
+    allowed.clear();
+    note(state, `always-allowed commands cleared (${count})`);
+  } else if (arg) {
+    note(state, 'usage: /approve (toggle) · /approve list · /approve clear');
+  } else {
+    session.approveCommands = !session.approveCommands;
+    note(state, `command approval ${onOff(session.approveCommands)}`);
+  }
   return { effect: 'none' };
+}
+
+function listAllowed(state, allowed) {
+  if (allowed.size === 0) {
+    note(state, 'no commands are always allowed (answer a at an approval)');
+    return;
+  }
+  pushLine(state, 'always allowed this session:');
+  for (const command of allowed) {
+    pushLine(state, `  ${command.replace(/\s+/g, ' ')}`);
+  }
 }
 
 // Mouse capture trades terminal text selection for direct wheel reports

@@ -125,7 +125,11 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   sends), **Esc** puts back what you were typing.
 - **Optional command approval.** Add `--approve-commands` and the TUI asks
   for `y/N` before each `run_command`; deny one and the model gets an error
-  result instead of the command running.
+  result instead of the command running. Answer **`a`** to run it and allow
+  that exact command for the rest of the session, so the tenth `npm test`
+  doesn't ask again. Only the identical command text matches, never a
+  prefix. `/approve list` shows what you've allowed and `/approve clear`
+  takes it back; nothing is saved between sessions.
 
 ```bash
 kodr tui --approve-commands --test "npm test" --model google/gemma-4-26b-a4b
@@ -195,7 +199,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/diff`                 | Show the `git diff` of everything changed this session         |
 | `/history`, `/messages` | Show the conversation so far                                   |
 | `/test [command]`       | Show or set the verification command for the next turn         |
-| `/approve`              | Toggle per-command approval on or off mid-session              |
+| `/approve [list\|clear]` | Toggle per-command approval; list or clear always-allowed commands |
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |
 | `/reasoning`            | Toggle reasoning tokens (where the provider supports it)       |
 | `/notify`               | Toggle the bell and notification when a long turn needs you    |

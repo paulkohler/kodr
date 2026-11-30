@@ -209,6 +209,8 @@ export function runTui(firstPrompt, options) {
     model: options.model,
     testCommand: options.testCommand,
     approveCommands: Boolean(options.approveCommands),
+    // Commands answered `a` at an approval (specs/tui-always-allow.yaml).
+    allowedCommands: new Set(),
     mouse: Boolean(options.mouse),
     notify: options.notifyAfterMs !== 0,
     reasoning: Boolean(options.reasoning),
@@ -266,8 +268,16 @@ export function runTui(firstPrompt, options) {
       .catch(() => {});
   }
 
+  // A run_command approval; a command answered `a` earlier runs without
+  // asking (specs/tui-always-allow.yaml).
   function confirm(call) {
-    return ask(call.args?.command || JSON.stringify(call.args), 'command');
+    const command = (call.args?.command || JSON.stringify(call.args)).trim();
+    if (session.allowedCommands.has(command)) {
+      pushLine(state, '\x1b[2m↳ allowed (always this session)\x1b[0m');
+      requestRender();
+      return Promise.resolve({ approved: true });
+    }
+    return ask(command, 'command');
   }
 
   // A y/n question in the approval prompt; resolves { approved }.
@@ -903,6 +913,16 @@ export function runTui(firstPrompt, options) {
       resolveApproval(true);
       return;
     }
+    if ((str === 'a' || str === 'A') && state.approval.kind === 'command') {
+      const command = state.approval.command;
+      session.allowedCommands.add(command);
+      pushLine(
+        state,
+        `\x1b[2m↳ always allowed this session: ${oneLine(command)}\x1b[0m`,
+      );
+      resolveApproval(true);
+      return;
+    }
     if (isNewlineKey(key)) {
       return; // a newline is not an answer
     }
@@ -1155,6 +1175,11 @@ function jobEvent(signal, failed) {
     return 'failed';
   }
   return 'finished';
+}
+
+// A command on one scrollback line.
+function oneLine(text) {
+  return text.replace(/\s+/g, ' ');
 }
 
 function plural(count) {

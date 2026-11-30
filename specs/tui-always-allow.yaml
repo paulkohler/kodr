@@ -1,0 +1,46 @@
+name: tui-always-allow
+status: implemented
+
+description: >
+  At a TUI command approval prompt, `a` runs the command and allows that
+  exact command for the rest of the session, so the tenth `npm test` of a
+  session doesn't stop for a y/n. Without it, approving every repeat of the
+  same safe command wears people down until they turn approval off
+  altogether -- the worse outcome. `/approve list` shows what has been
+  allowed and `/approve clear` takes it back.
+
+constraints:
+  - >
+    At a run_command approval (specs/tui.yaml; --approve-commands), `a` or
+    `A` approves like `y` and adds the command text to the session's
+    always-allowed set; the scrollback says so (`↳ always allowed this
+    session: npm test`). The hint row reads `y: run · a: always · n: skip`.
+    /undo's question (specs/tui-undo.yaml) has no `a`.
+  - >
+    The match is the exact command text, after trimming the surrounding
+    whitespace -- never a prefix or pattern, since `npm test` as a prefix
+    would also allow `npm test; rm -rf ~`. A command in the set runs without
+    a prompt (and without the approval notification, specs/tui-notify.yaml),
+    with a dim `↳ allowed (always this session)` line under its call.
+  - >
+    The set lives in memory for the session only: it is never saved, a new
+    `kodr tui` starts empty, and /clear leaves it alone (it is about
+    commands, not the conversation). Turning approval off and on with
+    /approve keeps it too.
+  - >
+    `/approve` with no argument still toggles approval. `/approve list`
+    prints the always-allowed commands (or says there are none); `/approve
+    clear` empties the set and says how many it dropped. Any other argument
+    prints the usage. All of them work mid-run.
+
+tests:
+  unit:
+    - /approve list shows the always-allowed commands, /approve clear empties them, and another argument prints the usage
+    - the hint row offers a for always at a command approval but not at the undo question
+    - pressing a at an approval in the running TUI runs the command, and the same command later runs without asking while a different one still asks
+
+deliverables:
+  - the key and the check in src/tui.mjs, /approve list and clear in src/tui-commands.mjs
+  - the hint in src/tui-render.mjs
+  - test/tui-commands.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

@@ -1142,6 +1142,54 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('pressing a at an approval in the running TUI runs the command, and the same command later runs without asking while a different one still asks', async () => {
+    const commands = { 1: 'echo one', 3: 'echo one', 4: 'echo two' };
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (commands[chat]) {
+          res.end(runCommandChunk(commands[chat]));
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-always-'));
+    try {
+      const io = makeIo();
+      const done = runTui('first', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        approveCommands: true,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('run command: echo one'), 5000);
+      assert.match(io.frame(), /y: run · a: always · n: skip/);
+      io.stdin.write('a');
+      await waitFor(() => model.chats() === 2, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      assert.match(io.frame(), /always allowed this session: echo one/);
+      io.stdin.write('second\r');
+      await waitFor(() => io.frame().includes('run command: echo two'), 5000);
+      assert.match(io.frame(), /allowed \(always this session\)/);
+      io.stdin.write('n');
+      await waitFor(() => model.chats() === 5, 5000);
+      io.stdin.write('/approve list\r');
+      await waitFor(() =>
+        /always allowed this session:\s+echo one/.test(io.frame()),
+      );
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
     const model = await startStubModel(
@@ -1348,6 +1396,12 @@ async function gitWorkspace(prefix) {
   git(cwd, 'init', '-q');
   git(cwd, 'commit', '-q', '--allow-empty', '-m', 'init');
   return cwd;
+}
+
+// One streamed answer calling run_command with the command.
+function runCommandChunk(command) {
+  const args = JSON.stringify(JSON.stringify({ command }));
+  return `data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":${args}}}]}}]}\n\ndata: [DONE]\n\n`;
 }
 
 // The stub model's first answer writes notes.md (a, b); every later one

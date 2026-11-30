@@ -173,6 +173,19 @@ describe('renderFrame', () => {
     assert.ok(frame.includes('y: run'));
   });
 
+  it('the hint row offers a for always at a command approval but not at the undo question', () => {
+    const state = createTuiState();
+    setApproval(state, 'npm test');
+    assert.ok(
+      renderFrame(state, size, 0).includes('y: run · a: always · n: skip'),
+    );
+    setApproval(state, '', 'undo');
+    const frame = renderFrame(state, size, 0);
+    assert.ok(frame.includes('undo these changes?'));
+    assert.ok(frame.includes('y: undo · n: keep the files'));
+    assert.ok(!frame.includes('a: always'));
+  });
+
   it('turns the hint row into command suggestions while typing a slash', () => {
     const state = createTuiState();
     state.input = '/c';

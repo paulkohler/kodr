@@ -432,7 +432,7 @@ function hintLines(state, cols, maxRows) {
     return [`${DIM}y: undo · n: keep the files${RESET}`];
   }
   if (state.approval) {
-    return [`${DIM}y: run · n: skip${RESET}`];
+    return [`${DIM}y: run · a: always · n: skip${RESET}`];
   }
   // After a first Ctrl-C, prompt for the confirming second press (see
   // specs/tui.yaml) -- ahead of the autocomplete, so the warning is never

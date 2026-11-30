@@ -160,7 +160,8 @@ constraints:
     Command approval (opt-in via --approve-commands / options.approveCommands,
     off by default so nothing changes otherwise): before a run_command tool
     call executes, run() calls the injected confirm(call); the TUI switches the
-    input line to an approval prompt and the next y/n keypress resolves it.
+    input line to an approval prompt and the next y/n keypress resolves it
+    (`a` approves and always allows that command, specs/tui-always-allow.yaml).
     A denied command returns an error result to the model instead of running.
   - >
     Ctrl-C requires a confirming second press to quit, as insurance against an

@@ -20,6 +20,7 @@ function makeSession(overrides = {}) {
     approveCommands: false,
     mouse: false,
     notify: true,
+    allowedCommands: new Set(),
     reasoning: false,
     reasoningSupported: false,
     contextWindow: undefined,
@@ -303,6 +304,29 @@ describe('dispatchCommand', () => {
     dispatchCommand('/notify', state, session);
     assert.equal(session.notify, true);
     assert.match(plain(state).join('\n'), /notifications on: a long turn/);
+  });
+
+  it('/approve list shows the always-allowed commands, /approve clear empties them, and another argument prints the usage', () => {
+    const state = createTuiState();
+    const session = makeSession({ approveCommands: true });
+    dispatchCommand('/approve list', state, session);
+    assert.match(plain(state).join('\n'), /no commands are always allowed/);
+    session.allowedCommands.add('npm test');
+    session.allowedCommands.add('cat <<EOF\nx\nEOF');
+    dispatchCommand('/approve list', state, session);
+    assert.match(
+      plain(state).join('\n'),
+      /always allowed this session:\n {2}npm test\n {2}cat <<EOF x EOF/,
+    );
+    dispatchCommand('/approve clear', state, session);
+    assert.equal(session.allowedCommands.size, 0);
+    assert.match(
+      plain(state).join('\n'),
+      /always-allowed commands cleared \(2\)/,
+    );
+    dispatchCommand('/approve sometimes', state, session);
+    assert.match(plain(state).join('\n'), /usage: \/approve/);
+    assert.equal(session.approveCommands, true, 'none of these toggles');
   });
 
   it('/undo is rejected while a run is active', () => {
