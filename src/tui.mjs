@@ -53,6 +53,8 @@ import {
   insertChar,
   insertText,
   moveCursor,
+  moveWordLeft,
+  moveWordRight,
   pushLine,
   resetHistoryNav,
   setApproval,
@@ -687,6 +689,10 @@ export function runTui(firstPrompt, options) {
       deleteToLineStart(state);
     } else if (key.name === 'backspace') {
       backspace(state);
+    } else if (isWordLeftKey(key)) {
+      moveWordLeft(state);
+    } else if (isWordRightKey(key)) {
+      moveWordRight(state);
     } else if (key.name === 'left') {
       moveCursor(state, -1);
     } else if (key.name === 'right') {
@@ -861,6 +867,22 @@ function isNewlineKey(key) {
 function isWordDeleteKey(key) {
   return (
     (key.name === 'backspace' && key.meta) || (key.ctrl && key.name === 'w')
+  );
+}
+
+// Option/Alt or Ctrl with an arrow, or Alt+B / Alt+F (Terminal.app's
+// Option+arrows) move by words (specs/tui-line-editing.yaml).
+function isWordLeftKey(key) {
+  return (
+    (key.name === 'left' && (key.meta || key.ctrl)) ||
+    (key.name === 'b' && key.meta && !key.ctrl)
+  );
+}
+
+function isWordRightKey(key) {
+  return (
+    (key.name === 'right' && (key.meta || key.ctrl)) ||
+    (key.name === 'f' && key.meta && !key.ctrl)
   );
 }
 

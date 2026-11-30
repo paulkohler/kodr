@@ -240,20 +240,64 @@ export function backspace(state) {
  * @param {TuiState} state
  */
 export function deleteWordBack(state) {
-  const { input, cursor } = state;
-  if (input[cursor - 1] === '\n') {
-    deleteBackTo(state, cursor - 1);
+  deleteBackTo(state, wordStartBefore(state.input, state.cursor));
+}
+
+/**
+ * Move the cursor back a word (Option+Left, Ctrl+Left, Alt+B): to where
+ * deleteWordBack would delete to.
+ * @param {TuiState} state
+ */
+export function moveWordLeft(state) {
+  state.cursor = wordStartBefore(state.input, state.cursor);
+}
+
+/**
+ * Move the cursor forward a word (Option+Right, Ctrl+Right, Alt+F): past the
+ * spaces and tabs after it, then one run of word or other characters; a
+ * newline after the cursor is stepped over alone.
+ * @param {TuiState} state
+ */
+export function moveWordRight(state) {
+  const { input } = state;
+  let end = state.cursor;
+  if (input[end] === '\n') {
+    state.cursor = end + 1;
     return;
   }
+  while (end < input.length && isSpaceOrTab(input[end])) {
+    end += 1;
+  }
+  const kind = charKind(input[end]);
+  while (
+    end < input.length &&
+    kind !== 'blank' &&
+    charKind(input[end]) === kind
+  ) {
+    end += 1;
+  }
+  state.cursor = end;
+}
+
+// The newline before the cursor alone, or past the blanks before it and one
+// run of same-kind characters (specs/tui-line-editing.yaml).
+function wordStartBefore(input, cursor) {
+  if (input[cursor - 1] === '\n') {
+    return cursor - 1;
+  }
   let start = cursor;
-  while (start > 0 && (input[start - 1] === ' ' || input[start - 1] === '\t')) {
+  while (start > 0 && isSpaceOrTab(input[start - 1])) {
     start -= 1;
   }
   const kind = charKind(input[start - 1]);
   while (start > 0 && kind !== 'blank' && charKind(input[start - 1]) === kind) {
     start -= 1;
   }
-  deleteBackTo(state, start);
+  return start;
+}
+
+function isSpaceOrTab(ch) {
+  return ch === ' ' || ch === '\t';
 }
 
 // 'word' (letters, digits, _), 'blank' (whitespace or nothing), or 'other'.

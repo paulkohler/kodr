@@ -58,6 +58,8 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   Cmd+Delete to send `\x15`. Option+Delete needs Option to act as Meta
   ("Use Option as Meta key" in Terminal.app, "Esc+" in iTerm2) unless the
   terminal speaks the kitty protocol.
+- **Moving by words.** **Option+← / →** (or **Ctrl+← / →**) jumps the cursor
+  a word at a time, stopping where Option+Delete would.
 - **`@` file mentions.** Type `@` and the hint row lists matching files and
   folders in the workspace (from `git ls-files`, so `.gitignore` applies) —
   the best 20, with a `+N more` count, narrowing as you type;

@@ -2,7 +2,8 @@ name: tui-line-editing
 status: implemented
 
 description: >
-  Word and line deletion in the TUI's input area, so a mistyped word or line
+  Word and line deletion, and word-wise cursor movement, in the TUI's input
+  area, so a mistyped word or line
   doesn't need Backspace held down. macOS users reach for Option+Delete
   (delete the word before the cursor) and Cmd+Delete (delete to the start of
   the line), as in other text fields and in other coding TUIs; readline-style
@@ -46,8 +47,17 @@ constraints:
     (`\x15`), Ctrl+Backspace to Ctrl+W (`\x17`), and Alt+Backspace to ESC DEL.
     Other super-modified keys are still dropped.
   - >
-    Out of scope: forward deletion (Ctrl+K, Option+Fn+Delete), word-wise
-    cursor movement (Option+Left/Right), and a kill ring / yank (Ctrl+Y).
+    Word left -- Option/Alt+Left (`ESC[1;3D`), Ctrl+Left (`ESC[1;5D`), and
+    Alt+B (`ESC b`, which Terminal.app sends for Option+Left) -- moves the
+    cursor to where delete word back would delete to, by the same rule. Word
+    right -- Option/Alt+Right, Ctrl+Right, Alt+F -- is its mirror: past the
+    spaces and tabs after the cursor, then past the run of same-kind
+    characters after them. Like the deletions, a newline is a stop of its
+    own: next to one, a word move steps over just that newline. Neither
+    moves past the ends of the input.
+  - >
+    Out of scope: forward deletion (Ctrl+K, Option+Fn+Delete) and a kill
+    ring / yank (Ctrl+Y).
 
 tests:
   unit:
@@ -55,11 +65,13 @@ tests:
     - deleteWordBack and deleteToLineStart delete just a newline when it is before the cursor
     - deleteToLineStart deletes from the start of the current line to the cursor and keeps the rest
     - both deletions are no-ops at the start of the input
+    - word left and word right stop at the same places as delete word back, treat a newline as a stop, and stay inside the input
+    - Option+Left/Right, Ctrl+Left/Right, and Alt+B/F move by words in the running TUI
     - kitty Super+Backspace, Ctrl+Backspace, and Alt+Backspace translate to Ctrl+U, Ctrl+W, and ESC DEL
     - Option+Delete, Ctrl+W, Cmd+Delete, and Ctrl+U edit the input in the running TUI
 
 deliverables:
-  - deleteWordBack and deleteToLineStart in src/tui-state.mjs
+  - deleteWordBack, deleteToLineStart, moveWordLeft, and moveWordRight in src/tui-state.mjs
   - Backspace translation in src/tui-input.mjs
   - key handling in src/tui.mjs
   - tests in test/tui-state.test.mjs, test/tui-input.test.mjs, test/tui-driver.test.mjs

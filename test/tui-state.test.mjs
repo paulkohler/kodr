@@ -19,6 +19,8 @@ import {
   insertChar,
   insertText,
   moveCursor,
+  moveWordLeft,
+  moveWordRight,
   noteOnce,
   pushLine,
   resetHistoryNav,
@@ -92,6 +94,50 @@ describe('tui-state', () => {
     backspace(state);
     assert.equal(state.input, 'onetwo');
     assert.equal(state.cursor, 3);
+  });
+
+  it('word left and word right stop at the same places as delete word back, treat a newline as a stop, and stay inside the input', () => {
+    const state = createTuiState();
+    setInput(state, 'see src/app.mjs  now');
+    const lefts = [];
+    while (state.cursor > 0) {
+      moveWordLeft(state);
+      lefts.push(state.cursor);
+    }
+    assert.deepEqual(lefts, [17, 12, 11, 8, 7, 4, 0]);
+    moveWordLeft(state);
+    assert.equal(state.cursor, 0, 'stays at the start');
+    const rights = [];
+    while (state.cursor < state.input.length) {
+      moveWordRight(state);
+      rights.push(state.cursor);
+    }
+    assert.deepEqual(rights, [3, 7, 8, 11, 12, 15, 20]);
+    moveWordRight(state);
+    assert.equal(state.cursor, 20, 'stays at the end');
+
+    // Each left stop is where deleteWordBack deletes to.
+    for (const cursor of [20, 15, 9]) {
+      const moved = createTuiState();
+      setInput(moved, 'see src/app.mjs  now', cursor);
+      moveWordLeft(moved);
+      const deleted = createTuiState();
+      setInput(deleted, 'see src/app.mjs  now', cursor);
+      deleteWordBack(deleted);
+      assert.equal(moved.cursor, deleted.cursor);
+    }
+
+    setInput(state, 'one  \n  two', 5);
+    moveWordRight(state);
+    assert.equal(state.cursor, 6, 'steps over the newline alone');
+    moveWordRight(state);
+    assert.equal(state.cursor, 11);
+    moveWordLeft(state);
+    assert.equal(state.cursor, 8);
+    moveWordLeft(state);
+    assert.equal(state.cursor, 6);
+    moveWordLeft(state);
+    assert.equal(state.cursor, 5, 'steps back over the newline alone');
   });
 
   it('deleteWordBack deletes trailing blanks and then one run of word or punctuation characters', () => {

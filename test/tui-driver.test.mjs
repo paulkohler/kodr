@@ -230,6 +230,27 @@ describe('tui driver (in-process)', () => {
     await done;
   });
 
+  it('Option+Left/Right, Ctrl+Left/Right, and Alt+B/F move by words in the running TUI', async () => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    await waitFor(() => io.frame().includes('enter: send'));
+    // Alt+B twice (Terminal.app's Option+Left), then mark the spot.
+    io.stdin.write('one two three\x1bb\x1bb[');
+    await waitFor(() => io.frame().includes('› one [two three'));
+    // Ctrl+Right, then Option+Left as xterm's ESC[1;3D (back over the `]`).
+    io.stdin.write('\x1b[1;5C]\x1b[1;3D!');
+    await waitFor(() => io.frame().includes('› one [two!] three'));
+    // Alt+F and Option+Right (ESC[1;3C), then Ctrl+Left twice.
+    io.stdin.write('\x1bf\x1b[1;3C~\x1b[1;5D\x1b[1;5D^');
+    await waitFor(() => io.frame().includes('› one [two!] ^three~'));
+    io.stdin.write('\x03\x03');
+    await done;
+  });
+
   it('Up/Down arrows scroll the output pane without modifying the prompt', async () => {
     const io = makeIo();
     Object.assign(io.stdout, { rows: 14, columns: 80 });
