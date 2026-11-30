@@ -46,6 +46,13 @@ import {
   PASTE_ON,
 } from './tui-input.mjs';
 import { DEFAULT_NOTIFY_AFTER_MS, notifySequence } from './tui-notify.mjs';
+import {
+  collapsePaste,
+  createPasteRegistry,
+  expandPastes,
+  pastesIn,
+  placeholderBefore,
+} from './tui-paste.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
 import {
@@ -84,6 +91,7 @@ import {
   takeInput,
   toggleExpanded,
 } from './tui-state.mjs';
+import { textDetailLines } from './tui-tool-output.mjs';
 import {
   formatTurnChanges,
   snapshotTurn,
@@ -129,6 +137,8 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   resumeMaxMessages?: number,
  *   resumeMaxRecords?: number,
  *   resumeMaxListed?: number,
+ *   pasteCollapseLines?: number,
+ *   pasteCollapseChars?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -187,6 +197,9 @@ export function runTui(firstPrompt, options) {
   // (specs/tui-resume.yaml).
   /** @type {import('./tui-resume.mjs').Conversation[]} */
   let resumeChoices = [];
+  // Big pastes behind their input placeholders, for the session
+  // (specs/tui-paste-collapse.yaml).
+  const pastes = createPasteRegistry();
   // Settles when the active run has unwound; null while idle.
   let runDone = null;
   let quitTimer = null;
@@ -392,10 +405,12 @@ export function runTui(firstPrompt, options) {
     startRun(text);
   }
 
-  // The prompt as run() receives it: the mention note, then any held `!`
-  // commands, which this prompt takes (not /compact, which isn't a prompt).
+  // The prompt as run() receives it: collapsed pastes put back, the mention
+  // note, then any held notes and `!` commands, which this prompt takes (not
+  // /compact, which isn't a prompt).
   function promptToSend(prompt) {
-    let sent = prompt + mentionNote(prompt, state.mentions);
+    const full = expandPastes(prompt, pastes);
+    let sent = full + mentionNote(full, state.mentions);
     if (prompt !== '/compact') {
       sent += heldNotes.join('');
       sent += shellNote(heldCommands, options.shellContextMaxChars);
@@ -407,7 +422,7 @@ export function runTui(firstPrompt, options) {
 
   function startRun(prompt) {
     return runJob(async () => {
-      echoPrompt(state, prompt);
+      echoTyped(prompt);
       // Remember the task prompt for /retry (but not the /compact
       // meta-command, which isn't a task to re-run).
       const isTask = prompt !== '/compact';
@@ -565,9 +580,11 @@ export function runTui(firstPrompt, options) {
   // The user's own command: shown, held for the next prompt unless it is
   // `!!` or was stopped, and stopped by the same abort as a turn (its process
   // group is killed).
-  function startShell(text, { command, shared }) {
+  function startShell(text, shell) {
+    const command = expandPastes(shell.command, pastes);
+    const shared = shell.shared;
     return runJob(async (signal) => {
-      echoPrompt(state, text);
+      echoTyped(text);
       setPhase(state, 'shell');
       requestRender();
       let failed = false;
@@ -595,6 +612,17 @@ export function runTui(firstPrompt, options) {
       setPhase(state, '');
       return failed;
     }, command);
+  }
+
+  // The echo keeps a collapsed paste's placeholder, with the paste behind
+  // Ctrl+O (specs/tui-paste-collapse.yaml).
+  function echoTyped(text) {
+    const shown = pastesIn(text, pastes);
+    let details = [];
+    if (shown.length > 0) {
+      details = textDetailLines(shown.join('\n'), options.toolOutputMaxLines);
+    }
+    echoPrompt(state, text, details);
   }
 
   function submit(prompt) {
@@ -756,9 +784,21 @@ export function runTui(firstPrompt, options) {
         ),
       );
     } else {
-      insertText(state, paste.text);
+      insertText(state, collapsedPaste(paste.text));
     }
     requestRender();
+  }
+
+  // A big paste's placeholder, or the paste itself.
+  function collapsedPaste(text) {
+    const placeholder = collapsePaste(pastes, text, {
+      maxLines: options.pasteCollapseLines,
+      maxChars: options.pasteCollapseChars,
+    });
+    if (placeholder) {
+      return placeholder;
+    }
+    return text;
   }
 
   function recallHistory(name) {
@@ -825,7 +865,10 @@ export function runTui(firstPrompt, options) {
   // model -- including an unknown /word, which is never swallowed -- or, with
   // a leading `!`, a shell command, which waits for the run slot like one.
   function submitLine(text) {
-    rememberLine(text);
+    // History and slash commands get collapsed pastes put back; a prompt or
+    // `!` command keeps the placeholders until it is sent.
+    const full = expandPastes(text, pastes);
+    rememberLine(full);
     if (parseShellLine(text)?.command === '') {
       pushLine(
         state,
@@ -836,7 +879,7 @@ export function runTui(firstPrompt, options) {
       requestRender();
       return;
     }
-    const outcome = dispatchCommand(text, state, session);
+    const outcome = dispatchCommand(full, state, session);
     if (!outcome.handled) {
       submit(text);
       return;
@@ -1044,7 +1087,7 @@ export function runTui(firstPrompt, options) {
     } else if (key.ctrl && key.name === 'u') {
       deleteToLineStart(state);
     } else if (key.name === 'backspace') {
-      backspace(state);
+      deleteBack();
     } else if (isWordLeftKey(key)) {
       moveWordLeft(state);
     } else if (isWordRightKey(key)) {
@@ -1063,6 +1106,20 @@ export function runTui(firstPrompt, options) {
       return;
     }
     requestRender();
+  }
+
+  // Backspace; right after a whole paste placeholder, all of it.
+  function deleteBack() {
+    const start = placeholderBefore(state.input, state.cursor, pastes);
+    if (start === -1) {
+      backspace(state);
+      return;
+    }
+    setInput(
+      state,
+      state.input.slice(0, start) + state.input.slice(state.cursor),
+      start,
+    );
   }
 
   // Tab completes a partially-typed slash command in place (see

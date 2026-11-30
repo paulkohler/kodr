@@ -1,0 +1,62 @@
+name: tui-paste-collapse
+status: implemented
+
+description: >
+  A big paste into the TUI input shows as one placeholder --
+  `[paste #1 · 240 lines]` -- instead of the text itself, and the model
+  still gets every line of it. A pasted stack trace or file otherwise fills
+  the input area, so you can't see or edit the sentence around it, and then
+  floods the scrollback echo with hundreds of lines that push the
+  conversation out of view.
+
+inputs:
+  pasteCollapseLines:
+    type: number
+    required: false
+    description: >
+      A paste with more lines than this is collapsed.
+      options.pasteCollapseLines; default 10.
+  pasteCollapseChars:
+    type: number
+    required: false
+    description: >
+      A paste with more characters than this is collapsed, however few its
+      lines. options.pasteCollapseChars; default 1000.
+
+constraints:
+  - >
+    A paste over either threshold (after the cleaning in
+    specs/tui-multiline-input.yaml) is kept in a per-session list and
+    `[paste #N · L lines]` (or `· C characters` for a paste of one line) is
+    inserted at the cursor instead, N counting up from 1 for the session. A
+    smaller paste is inserted as text, as before. The search query (Ctrl+R)
+    and the approval prompt treat pastes as before.
+  - >
+    The placeholder is ordinary input text: it can be moved around, typed
+    before and after, and edited. Backspace right after a whole placeholder
+    deletes all of it. A placeholder that has been edited no longer matches
+    and is sent as typed.
+  - >
+    When the line is sent, each placeholder is replaced with its paste:
+    the model gets the full text (and the @mention note looks at it), a `!`
+    command runs it, and a slash command gets it as its argument. The prompt
+    history records the full text, since a placeholder means nothing in a
+    later session. The queue and /retry keep the placeholders and replace
+    them when the prompt is sent, since the pastes stay for the session.
+  - >
+    The scrollback echo keeps the placeholder, with the paste's lines as
+    Ctrl+O details under the echoed line (specs/tui-tool-output.yaml),
+    capped like tool output (toolOutputMaxLines).
+
+tests:
+  unit:
+    - collapsePaste returns a placeholder for a paste over either threshold and nothing for a small one
+    - expandPastes replaces each known placeholder and leaves edited or unknown ones alone
+    - placeholderBefore finds a whole placeholder ending at the cursor
+    - a big paste in the running TUI shows a placeholder, the model gets the full text, and the echo keeps the placeholder with the paste behind Ctrl+O
+
+deliverables:
+  - src/tui-paste.mjs (placeholders)
+  - the paste, backspace, send, and echo handling in src/tui.mjs
+  - test/tui-paste.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

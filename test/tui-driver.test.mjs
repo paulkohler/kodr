@@ -1311,6 +1311,56 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('a big paste in the running TUI shows a placeholder, the model gets the full text, and the echo keeps the placeholder with the paste behind Ctrl+O', async () => {
+    const bodies = [];
+    const model = await startStubModel(
+      (body) => bodies.push(body),
+      (res) => {
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"seen"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-paste-'));
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      const trace = Array.from({ length: 30 }, (_, i) => `at frame${i}`).join(
+        '\n',
+      );
+      io.stdin.write('why ');
+      io.stdin.write(`\x1b[200~${trace}\x1b[201~`);
+      await waitFor(() => io.frame().includes('why [paste #1 · 30 lines]'));
+      assert.doesNotMatch(io.frame(), /frame29/);
+      // Backspace right after it removes the whole placeholder.
+      io.stdin.write('\x7f');
+      await waitFor(() => !io.frame().includes('[paste #1'));
+      io.stdin.write(`\x1b[200~${trace}\x1b[201~`);
+      io.stdin.write(' fails?\r');
+      await waitFor(() => bodies.length === 1, 5000);
+      const sent = JSON.parse(bodies[0]).messages.at(-1).content;
+      assert.equal(sent, `why ${trace} fails?`);
+      await waitFor(() => io.frame().includes('seen'), 5000);
+      assert.match(io.frame(), /› why \[paste #2 · 30 lines\] fails\?/);
+      assert.doesNotMatch(io.frame(), /frame29/);
+      io.stdin.write('\x0f');
+      await waitFor(() => io.frame().includes('│ at frame29'));
+      io.stdin.write('\x0f');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
     const model = await startStubModel(

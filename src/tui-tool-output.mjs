@@ -35,6 +35,19 @@ export function toolDetailLines(
   return lines.map((line) => `${GUTTER}${line}`);
 }
 
+/**
+ * Any text as detail lines: cleaned, capped, and guttered like a tool's.
+ * @param {string} text
+ * @param {number} [maxLines]
+ * @returns {string[]}
+ */
+export function textDetailLines(
+  text,
+  maxLines = DEFAULT_TOOL_OUTPUT_MAX_LINES,
+) {
+  return capLines(clean(text), maxLines).map((line) => `${GUTTER}${line}`);
+}
+
 // Cleaned (but not yet capped or guttered) lines, by tool.
 function rawDetails(name, args, result) {
   if (name === 'run_command') {

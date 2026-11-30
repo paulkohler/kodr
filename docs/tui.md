@@ -85,6 +85,12 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   both work everywhere. The input grows to 8 rows and then scrolls within
   itself; ← / →, Home / End, and Backspace work across lines. Pastes over
   200,000 characters are refused with a notice (`KODR_MAX_PASTE_CHARS`).
+- **Big pastes stay out of the way.** A paste of more than 10 lines (or
+  1,000 characters) shows in the input as `[paste #1 · 240 lines]`, so you
+  can still see and edit the question around it, and Backspace right after
+  it removes it whole. The model gets the full text when you send. The
+  scrollback echo keeps the placeholder too, and Ctrl+O shows the pasted
+  lines under it (`pasteCollapseLines`, `pasteCollapseChars`).
 - **Deleting words and lines.** **Option+Delete** (or **Ctrl+W**, or
   Ctrl+Backspace) deletes the word before the cursor; `src/app.mjs` goes
   `mjs`, then `.`, then `app`. **Cmd+Delete** (or **Ctrl+U**) deletes from the

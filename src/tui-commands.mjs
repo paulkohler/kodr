@@ -13,23 +13,38 @@
  */
 
 import { formatNotice } from './format.mjs';
-import { pushLine, resetContextTokens } from './tui-state.mjs';
+import {
+  pushLine,
+  pushLineWithDetails,
+  resetContextTokens,
+} from './tui-state.mjs';
 
 /** Cyan caret an echoed prompt or command line carries in scrollback. */
 export const PROMPT_ECHO = '\x1b[36m›\x1b[0m';
 
 /**
  * Echo a submitted line into scrollback: every line of a multi-line input,
- * the first after the caret and the rest indented to match.
+ * the first after the caret and the rest indented to match. Details go
+ * under the last line, for Ctrl+O (a collapsed paste's text,
+ * specs/tui-paste-collapse.yaml).
  * @param {import('./tui-state.mjs').TuiState} state
  * @param {string} text
+ * @param {string[]} [details]
  */
-export function echoPrompt(state, text) {
-  const [first, ...rest] = text.split('\n');
-  pushLine(state, `${PROMPT_ECHO} ${first}`);
-  for (const line of rest) {
-    pushLine(state, `  ${line}`);
-  }
+export function echoPrompt(state, text, details = []) {
+  const lines = text.split('\n');
+  const last = lines.length - 1;
+  lines.forEach((line, i) => {
+    let shown = `  ${line}`;
+    if (i === 0) {
+      shown = `${PROMPT_ECHO} ${line}`;
+    }
+    if (i === last) {
+      pushLineWithDetails(state, shown, details);
+    } else {
+      pushLine(state, shown);
+    }
+  });
 }
 
 /**

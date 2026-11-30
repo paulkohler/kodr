@@ -56,7 +56,8 @@ constraints:
     except `\n` and `\t`, are dropped.
   - >
     A paste is inserted at the cursor as text, newlines included; it never
-    sends. Tabs are kept and drawn as spaces.
+    sends. Tabs are kept and drawn as spaces. A big paste is inserted as a
+    placeholder instead (specs/tui-paste-collapse.yaml).
   - >
     A paste over maxPasteChars is discarded whole, with a notice in
     scrollback giving its size and the limit. Cutting it short would send
