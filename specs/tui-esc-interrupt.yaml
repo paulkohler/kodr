@@ -1,0 +1,68 @@
+name: tui-esc-interrupt
+status: implemented
+
+description: >
+  Esc stops the running turn (or `!` command) without leaving the TUI -- the
+  "stop, that's wrong" key, as in other coding-agent TUIs. Before this the
+  ways to stop were /stop, which means typing, and the first Ctrl-C, which
+  also arms quitting, so a habitual double tap left the session.
+
+  A lone Esc is the hard part: in legacy terminal input it is the same byte
+  that starts every escape sequence (arrows, Option+key), so it can only be
+  told apart by waiting to see whether more follows. kodr's input filter held
+  it for mouseEscapeTimeoutMs (500ms) and readline then held it another
+  500ms, so Esc took about a second to arrive. A confirmed Esc now goes
+  straight to the key handler.
+
+inputs:
+  escapeKeyTimeoutMs:
+    type: number
+    required: false
+    description: >
+      How long a lone ESC byte at the end of the input waits for more before
+      it counts as the Esc key. options.escapeKeyTimeoutMs; default 100ms.
+      Terminals send a whole escape sequence (an arrow, Option+Delete) in one
+      write, so a sequence split across reads is rare -- a slow remote link
+      may want more.
+
+constraints:
+  - >
+    While a turn or a `!` command is running, Esc stops it exactly as /stop
+    does (the AbortSignal path, specs/cancel.yaml), printing the same
+    "stopping the current run…" notice once -- a second Esc before it has
+    unwound prints nothing more. The draft in the input is kept, so a
+    correction can be typed while it stops and sent once it has. Esc never
+    counts toward quitting and stands down a pending Ctrl-C quit like any
+    other key.
+  - >
+    While a command approval is showing, Esc still answers no
+    (specs/tui.yaml); the turn carries on with the denial. A second Esc then
+    stops the turn. While idle Esc does nothing.
+  - >
+    The kitty keyboard protocol (on by default, specs/tui-multiline-input.yaml)
+    reports Esc as `CSI 27 u`, and modifyOtherKeys as `CSI 27;1;27 ~`: these
+    are the Esc key at once, with no wait. In legacy input a lone ESC byte
+    still pending escapeKeyTimeoutMs after the last read is the Esc key; an
+    ESC followed by more input is a sequence or an Alt+key, as before
+    (Option+Delete stays a word delete). Either way the Esc key goes to the
+    key handler directly as { name: 'escape' }, never through readline's own
+    escape wait. Incomplete CSI sequences keep the longer
+    mouseEscapeTimeoutMs.
+  - >
+    While a run is active the hint row starts with `esc: stop`, so the key is
+    discoverable.
+
+tests:
+  unit:
+    - the key decoder reports a kitty or modifyOtherKeys Esc at once, and a lone legacy ESC on flush
+    - an ESC followed by more input stays a sequence or Alt+key, not an Esc press
+    - the input filter delivers a lone ESC as the escape key after escapeKeyTimeoutMs, not mouseEscapeTimeoutMs
+    - "the hint row shows esc: stop while a run is active"
+    - Esc during a run in the running TUI aborts the model request, keeps the draft, and prints the notice once
+    - Esc during a !command kills it
+    - Esc while idle does nothing and Esc at an approval prompt still answers no
+
+deliverables:
+  - the Esc path in src/tui-input.mjs, the handler in src/tui.mjs, the hint in src/tui-render.mjs
+  - test/tui-input.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

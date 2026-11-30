@@ -111,7 +111,9 @@ constraints:
     Mouse reports are filtered before readline decodes keys, including SGR and
     legacy reports split across input chunks. Malformed mouse reports are
     discarded, never inserted into the prompt. Incomplete escapes expire after
-    options.mouseEscapeTimeoutMs (default 500ms); report buffering is bounded
+    options.mouseEscapeTimeoutMs (default 500ms) -- except a lone ESC, which
+    is the Esc key after options.escapeKeyTimeoutMs
+    (specs/tui-esc-interrupt.yaml); report buffering is bounded
     by options.maxMouseSequenceLength (default 128 characters). Ordinary keys
     and Unicode text continue through readline. Cleanup removes the filter
     and cancels its timeout and pending redraws before leaving the screen.

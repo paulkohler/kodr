@@ -696,6 +696,107 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('Esc during a run in the running TUI aborts the model request, keeps the draft, and prints the notice once', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-esc-'));
+    const model = await startStubModel(() => {});
+    try {
+      const io = makeIo();
+      const done = runTui('hello', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => model.chats() === 1, 5000);
+      await waitFor(() => io.frame().includes('esc: stop'));
+      io.stdin.write('try again');
+      io.stdin.write('\x1b'); // a lone legacy ESC: the Esc key once it settles
+      await waitFor(() => io.frame().includes('stopping the current run'));
+      io.stdin.write('\x1b[27u'); // kitty Esc, while it unwinds
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      const notices = io.frame().match(/stopping the current run/g) || [];
+      assert.equal(notices.length, 1, 'the notice is printed once');
+      assert.match(io.frame(), /› try again/, 'the draft is kept');
+      assert.equal(model.chats(), 1);
+      io.stdin.write('\x03\x03');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('Esc during a !command kills it', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-esc-shell-'));
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('!sleep 30\r');
+      await waitFor(() => io.frame().includes('▸ shell'));
+      const started = Date.now();
+      io.stdin.write('\x1b[27u');
+      await waitFor(() => io.frame().includes('command cancelled'));
+      assert.ok(Date.now() - started < 2000);
+      io.stdin.write('/exit\r');
+      assert.deepEqual(await done, { runStopped: true });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('Esc while idle does nothing and Esc at an approval prompt still answers no', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-esc-approval-'));
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\\"command\\":\\"echo hi\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    try {
+      const io = makeIo();
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        approveCommands: true,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('ctrl-p: history'));
+      io.stdin.write('draft\x1b[27u');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      assert.match(io.frame(), /› draft/);
+      assert.doesNotMatch(io.text(), /stopping/);
+      io.stdin.write('\x7f'.repeat(5));
+      io.stdin.write('hello\r');
+      await waitFor(() => io.frame().includes('run command:'), 5000);
+      io.stdin.write('\x1b[27u');
+      await waitFor(() => io.text().includes('all done'), 5000);
+      assert.ok(io.text().includes('not approved'));
+      assert.doesNotMatch(io.text(), /stopping/, 'the turn carried on');
+      io.stdin.write('/quit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('settleWithin reports whether a promise settled before the timeout', async () => {
     assert.equal(await settleWithin(Promise.resolve(), 50), true);
     assert.equal(await settleWithin(Promise.reject(new Error('x')), 50), true);
@@ -855,11 +956,13 @@ function isAlive(pid) {
 }
 
 /**
- * A local stand-in for the model server that never answers a chat request
- * (only an abort ends it). onChat runs as each chat request arrives.
+ * A local stand-in for the model server. onChat runs as each chat request
+ * arrives; respond, when given, answers it (with the 1-based chat count) --
+ * otherwise the request never ends unless it is aborted.
  * @param {() => void} onChat
+ * @param {(res: import('node:http').ServerResponse, chat: number) => void} [respond]
  */
-async function startStubModel(onChat) {
+async function startStubModel(onChat, respond) {
   let requests = 0;
   let chats = 0;
   const server = createServer((req, res) => {
@@ -877,6 +980,9 @@ async function startStubModel(onChat) {
     chats += 1;
     onChat();
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (respond) {
+      respond(res, chats);
+    }
   });
   await new Promise((resolve) =>
     server.listen(0, '127.0.0.1', () => resolve(undefined)),

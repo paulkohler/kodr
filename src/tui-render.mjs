@@ -463,8 +463,14 @@ function hintLines(state, cols, maxRows) {
       false,
     );
   }
+  // While running, Esc stops the run (specs/tui-esc-interrupt.yaml) and
+  // Enter only queues, so the stop key takes the first slot.
+  let first = 'enter: send';
+  if (state.running) {
+    first = 'esc: stop';
+  }
   return [
-    `${DIM}enter: send · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,
+    `${DIM}${first} · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,
   ];
 }
 

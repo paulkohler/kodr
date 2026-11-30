@@ -23,6 +23,13 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Context meter.** The header shows the last call's tokens and how full the
   context window is (`12450 in / 210 out · 38% ctx`), turning yellow from 60%
   and red from 80%, where the next turn compacts. `/context` has the detail.
+- **Esc stops the run.** While a turn (or a `!` command) is running, **Esc**
+  stops it, like `/stop`; whatever you've typed stays in the input, so you
+  can send a correction straight away. At a command approval Esc means "no"
+  and the turn carries on, so press it again to stop the turn. In terminals
+  that don't speak the kitty keyboard protocol, kodr waits 100ms after a lone
+  Esc to tell it apart from an Option+key sequence
+  (`escapeKeyTimeoutMs`).
 - **One run at a time.** Type a follow-up while a run is active and it's
   _queued_ (a single slot, shown in the header); it starts automatically when
   the current turn finishes.
@@ -90,7 +97,8 @@ direct cloud requests and routing through a local Ollama server.
 The usual run settings work here too (`--provider`, `--model`, `--test`, `--cwd`,
 `--context-window`, …). **Ctrl-C** doesn't quit on the first press — as
 insurance, it asks you to press it again (`press ctrl-c again to quit`). While a
-run is active the first press interrupts it (like `/stop`); a second press
+run is active the first press interrupts it (like `/stop`, or **Esc**, which
+never quits); a second press
 within a few seconds quits, so it's still an escape hatch mid-run. Any other key
 stands the quit down. Either way the terminal is restored cleanly on exit.
 Quitting mid-run (`/quit`, `/exit`, or the second Ctrl-C) stops the running turn

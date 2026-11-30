@@ -328,6 +328,14 @@ describe('renderFrame', () => {
     assert.doesNotMatch(hint, /@src/);
   });
 
+  it('the hint row shows esc: stop while a run is active', () => {
+    const state = createTuiState();
+    const wide = { rows: 20, cols: 120 };
+    assert.match(frameRows(renderFrame(state, wide, 0)).at(-1), /^enter: send/);
+    setRunning(state, true, 0);
+    assert.match(frameRows(renderFrame(state, wide, 0)).at(-1), /^esc: stop/);
+  });
+
   it('mention suggestions are capped at mentionMaxSuggestions with a count of the rest', () => {
     const paths = [];
     for (let i = 0; i < 30; i += 1) {

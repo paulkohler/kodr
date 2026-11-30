@@ -191,6 +191,77 @@ describe('TUI paste and modified-key input', () => {
     assert.equal(legacyKey(127, 10), '\x15', 'Shift+Cmd+Backspace too');
   });
 
+  it('the key decoder reports a kitty or modifyOtherKeys Esc at once, and a lone legacy ESC on flush', () => {
+    const text = [];
+    let escapes = 0;
+    const decoder = createKeyDecoder(
+      (value) => text.push(value),
+      () => {},
+      1000,
+      128,
+      () => {
+        escapes += 1;
+      },
+    );
+    decoder.write('\x1b[27u\x1b[27;1;27~');
+    assert.equal(escapes, 2);
+    decoder.write('\x1b');
+    assert.equal(escapes, 2, 'a lone ESC waits');
+    assert.equal(decoder.hasLoneEscape(), true);
+    decoder.flush();
+    assert.equal(escapes, 3);
+    decoder.write('\x1b\x1b');
+    decoder.flush();
+    assert.equal(escapes, 5, 'two presses in one read are two');
+    decoder.write('\x1b[27;3u'); // Alt+Esc stays a meta key
+    assert.equal(escapes, 5);
+    assert.deepEqual(text, ['\x1b\x1b']);
+  });
+
+  it('an ESC followed by more input stays a sequence or Alt+key, not an Esc press', () => {
+    const text = [];
+    let escapes = 0;
+    const decoder = createKeyDecoder(
+      (value) => text.push(value),
+      () => {},
+      1000,
+      128,
+      () => {
+        escapes += 1;
+      },
+    );
+    decoder.write('\x1b\x7f'); // Option+Delete
+    decoder.write('\x1bb\x1b[A');
+    decoder.write('\x1b');
+    decoder.write('[B'); // split across reads before the timeout
+    assert.equal(escapes, 0);
+    assert.equal(decoder.hasLoneEscape(), false);
+    assert.deepEqual(text, ['\x1b\x7f', '\x1bb', '\x1b[A', '\x1b[B']);
+  });
+
+  it('the input filter delivers a lone ESC as the escape key after escapeKeyTimeoutMs, not mouseEscapeTimeoutMs', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const stdin = new PassThrough();
+    const keys = [];
+    const detach = attachTuiInput(
+      stdin,
+      (text, key) => keys.push(key.name || text),
+      () => {},
+      { escapeKeyTimeoutMs: 30, mouseEscapeTimeoutMs: 500 },
+    );
+    stdin.write('\x1b');
+    t.mock.timers.tick(29);
+    assert.deepEqual(keys, []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(keys, ['escape']);
+    stdin.write('\x1b[27u');
+    assert.deepEqual(keys, ['escape', 'escape'], 'kitty Esc needs no wait');
+    stdin.write('\x1b[');
+    t.mock.timers.tick(30);
+    assert.deepEqual(keys.length, 2, 'an incomplete CSI keeps the long wait');
+    detach();
+  });
+
   it('an unknown CSI-u key is dropped rather than typed', () => {
     const io = keyCapture();
     // A kitty private-use key (keypad), a super-modified key, and a control

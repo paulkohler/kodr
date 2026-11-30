@@ -111,7 +111,8 @@ constraints:
     The hint row mentions the newline key: `enter: send · shift+enter:
     newline · ctrl-p: history · pgup: scroll · /help`. That drops
     `ctrl-c: quit` to stay within 80 columns; the first Ctrl-C already says
-    to press it again.
+    to press it again. While a run is active `esc: stop` replaces
+    `enter: send` (specs/tui-esc-interrupt.yaml).
   - >
     Out of scope for this version: collapsing a large paste into a
     `[pasted N lines]` placeholder, vertical cursor movement, and

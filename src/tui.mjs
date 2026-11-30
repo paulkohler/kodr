@@ -82,6 +82,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   arrowScrollLines?: number,
  *   mouse?: boolean,
  *   mouseEscapeTimeoutMs?: number,
+ *   escapeKeyTimeoutMs?: number,
  *   maxMouseSequenceLength?: number,
  *   maxInputRows?: number,
  *   maxPasteChars?: number,
@@ -380,6 +381,17 @@ export function runTui(firstPrompt, options) {
     armQuit();
   }
 
+  // Esc (specs/tui-esc-interrupt.yaml): stop a running turn or `!` command
+  // like /stop, once, keeping the draft. Nothing while idle.
+  function interruptRun() {
+    if (!currentAbort || currentAbort.signal.aborted) {
+      return;
+    }
+    pushLine(state, formatNotice('stopping the current run…'));
+    currentAbort.abort();
+    requestRender();
+  }
+
   function armQuit() {
     setQuitPending(state, true);
     requestRender();
@@ -412,6 +424,10 @@ export function runTui(firstPrompt, options) {
     }
     if (state.approval) {
       handleApprovalKey(str, key);
+      return;
+    }
+    if (key.name === 'escape') {
+      interruptRun();
       return;
     }
     if (key.ctrl && (key.name === 'p' || key.name === 'n')) {

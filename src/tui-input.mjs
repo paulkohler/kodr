@@ -24,6 +24,10 @@ export const KEYS_ON = '\x1b[>1u\x1b[>4;1m';
 export const KEYS_OFF = '\x1b[<u\x1b[>4;0m';
 
 /** Default cap on one paste's size, in characters. */
+// How long a lone ESC waits for more input before it is the Esc key
+// (specs/tui-esc-interrupt.yaml). Overridable via options.escapeKeyTimeoutMs.
+export const DEFAULT_ESCAPE_KEY_TIMEOUT_MS = 100;
+
 export const DEFAULT_MAX_PASTE_CHARS = 200000;
 
 const PASTE_START = `${ESC}[200~`;
@@ -179,12 +183,22 @@ function translateCsi(seq) {
  * Stateful, chunk-independent key decoder ahead of the mouse decoder. Pastes
  * go to onPaste whole; modified keys are translated; everything else passes
  * to onText unchanged. flush() expires an incomplete escape (never a paste).
+ * With onEscape, the Esc key -- a kitty/modifyOtherKeys Esc, or a lone ESC
+ * still pending at flush() -- goes there instead of onText
+ * (specs/tui-esc-interrupt.yaml).
  * @param {(text: string) => void} onText
  * @param {(paste: { text: string } | { tooLarge: number }) => void} onPaste
  * @param {number} maxPaste
  * @param {number} [maxSequence] - Longer escape sequences are dropped
+ * @param {() => void} [onEscape]
  */
-export function createKeyDecoder(onText, onPaste, maxPaste, maxSequence = 128) {
+export function createKeyDecoder(
+  onText,
+  onPaste,
+  maxPaste,
+  maxSequence = 128,
+  onEscape = undefined,
+) {
   let pending = '';
   let oversized = false;
   let paste = null; // { text, size, tail } while inside a paste
@@ -259,17 +273,23 @@ export function createKeyDecoder(onText, onPaste, maxPaste, maxSequence = 128) {
       return;
     }
     const out = translateCsi(seq);
-    if (out) {
+    if (out === ESC && onEscape) {
+      onEscape();
+    } else if (out) {
       onText(out);
     }
   }
 
   function flush() {
-    if (pending && !oversized) {
-      onText(pending);
-    }
+    const text = pending;
+    const skip = oversized;
     pending = '';
     oversized = false;
+    if (text === ESC && onEscape) {
+      onEscape();
+    } else if (text && !skip) {
+      onText(text);
+    }
   }
 
   return {
@@ -280,6 +300,7 @@ export function createKeyDecoder(onText, onPaste, maxPaste, maxSequence = 128) {
     },
     flush,
     hasPending: () => pending !== '',
+    hasLoneEscape: () => pending === ESC,
   };
 }
 
@@ -380,6 +401,7 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
   const keys = new PassThrough();
   const unicode = new StringDecoder('utf8');
   const timeoutMs = options.mouseEscapeTimeoutMs ?? 500;
+  const escapeMs = options.escapeKeyTimeoutMs ?? DEFAULT_ESCAPE_KEY_TIMEOUT_MS;
   let timer;
   let closed = false;
   const mouse = createMouseDecoder(
@@ -404,6 +426,13 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
     },
     maxPasteChars(options.maxPasteChars),
     options.maxMouseSequenceLength ?? 128,
+    () => {
+      // Straight to the handler: readline would hold a lone ESC another
+      // 500ms waiting for a sequence.
+      if (!closed) {
+        onKey(ESC, { name: 'escape', sequence: ESC });
+      }
+    },
   );
   function expire() {
     decoder.flush();
@@ -422,7 +451,12 @@ export function attachTuiInput(stdin, onKey, onWheel, options = {}) {
       text = unicode.write(chunk);
     }
     decoder.write(text);
-    if (!closed && (decoder.hasPending() || mouse.hasPending())) {
+    if (closed) {
+      return;
+    }
+    if (decoder.hasLoneEscape()) {
+      timer = setTimeout(expire, escapeMs);
+    } else if (decoder.hasPending() || mouse.hasPending()) {
       timer = setTimeout(expire, timeoutMs);
     }
   }
