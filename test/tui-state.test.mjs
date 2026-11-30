@@ -379,7 +379,10 @@ describe('tui-state', () => {
   it('approval mode is set and cleared with the pending command', () => {
     const state = createTuiState();
     setApproval(state, 'rm -rf build');
-    assert.deepEqual(state.approval, { command: 'rm -rf build' });
+    assert.deepEqual(state.approval, {
+      command: 'rm -rf build',
+      kind: 'command',
+    });
     clearApproval(state);
     assert.equal(state.approval, null);
   });

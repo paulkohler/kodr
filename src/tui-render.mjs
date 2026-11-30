@@ -388,6 +388,9 @@ function cursorRow(rows, cursor) {
  * @returns {string[]}
  */
 function inputRows(state, cols, maxRows) {
+  if (state.approval?.kind === 'undo') {
+    return [`${YELLOW}undo these changes?${RESET}  ${DIM}[y/N]${RESET}`];
+  }
   if (state.approval) {
     return [
       `${YELLOW}run command:${RESET} ${state.approval.command}  ${DIM}[y/N]${RESET}`,
@@ -425,6 +428,9 @@ function rowText(state, row, hasCursor) {
 // The hint area's rows, bottom of the frame. One row, except while slash
 // suggestions overflow it: then up to maxRows (see suggestionRows).
 function hintLines(state, cols, maxRows) {
+  if (state.approval?.kind === 'undo') {
+    return [`${DIM}y: undo · n: keep the files${RESET}`];
+  }
   if (state.approval) {
     return [`${DIM}y: run · n: skip${RESET}`];
   }

@@ -988,6 +988,81 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('/undo in the running TUI lists the plan, undoes the last turn on y, and says there is nothing left to undo after', async () => {
+    const bodies = [];
+    const model = await startStubModel(
+      (body) => bodies.push(body),
+      writeNotesThenAnswer,
+    );
+    const cwd = await gitWorkspace('kodr-tui-undo-');
+    try {
+      await writeFile(join(cwd, 'notes.md'), 'before\n');
+      git(cwd, 'add', 'notes.md');
+      git(cwd, 'commit', '-q', '-m', 'notes');
+      const io = makeIo();
+      const done = runTui('write the notes', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('changed notes.md'), 5000);
+      assert.equal(readFileSync(join(cwd, 'notes.md'), 'utf8'), 'a\nb\n');
+      io.stdin.write('/undo\r');
+      await waitFor(() => io.frame().includes('undo these changes?'));
+      assert.match(io.frame(), /restore notes\.md/);
+      assert.match(io.frame(), /y: undo · n: keep the files/);
+      io.stdin.write('y');
+      await waitFor(() => io.frame().includes('undid 1 file'));
+      assert.equal(readFileSync(join(cwd, 'notes.md'), 'utf8'), 'before\n');
+      assert.match(io.frame(), /the model is told with your next prompt/);
+      io.stdin.write('/undo\r');
+      await waitFor(() =>
+        io
+          .frame()
+          .includes('nothing to undo: the last turn was already undone'),
+      );
+      io.stdin.write('next\r');
+      await waitFor(() => bodies.length === 3, 5000);
+      const sent = JSON.parse(bodies[2]).messages.at(-1).content;
+      assert.match(sent, /undid the file changes of your previous turn/);
+      assert.match(sent, /notes\.md/);
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('/undo answered n keeps the files', async () => {
+    const model = await startStubModel(() => {}, writeNotesThenAnswer);
+    const cwd = await gitWorkspace('kodr-tui-undo-no-');
+    try {
+      const io = makeIo();
+      const done = runTui('write the notes', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('changed notes.md'), 5000);
+      io.stdin.write('/undo\r');
+      await waitFor(() => io.frame().includes('undo these changes?'));
+      assert.match(io.frame(), /delete notes\.md/);
+      io.stdin.write('n');
+      await waitFor(() => io.frame().includes('undo cancelled'));
+      assert.equal(readFileSync(join(cwd, 'notes.md'), 'utf8'), 'a\nb\n');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
     const model = await startStubModel(
@@ -1178,6 +1253,37 @@ describe('tui driver (in-process)', () => {
     }
   });
 });
+
+function git(cwd, ...args) {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+}
+
+// A temp git repository with one commit.
+async function gitWorkspace(prefix) {
+  const cwd = await mkdtemp(join(tmpdir(), prefix));
+  git(cwd, 'init', '-q');
+  git(cwd, 'commit', '-q', '--allow-empty', '-m', 'init');
+  return cwd;
+}
+
+// The stub model's first answer writes notes.md (a, b); every later one
+// just answers.
+function writeNotesThenAnswer(res, chat) {
+  if (chat === 1) {
+    res.end(
+      'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":"{\\"path\\":\\"notes.md\\",\\"content\\":\\"a\\\\nb\\\\n\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+    );
+    return;
+  }
+  res.end(
+    'data: {"choices":[{"delta":{"role":"assistant","content":"done"}}]}\n\ndata: [DONE]\n\n',
+  );
+}
 
 function isAlive(pid) {
   try {

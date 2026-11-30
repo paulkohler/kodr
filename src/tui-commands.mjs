@@ -49,7 +49,7 @@ export function echoPrompt(state, text) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  */
 
@@ -70,6 +70,11 @@ export const COMMANDS = [
     run: cmdClear,
   },
   { names: ['retry'], summary: 're-run the last prompt fresh', run: cmdRetry },
+  {
+    names: ['undo'],
+    summary: 'put back the files the last turn changed',
+    run: cmdUndo,
+  },
   {
     names: ['stop', 'cancel'],
     summary: 'abort the running turn',
@@ -292,6 +297,13 @@ function cmdRetry(state, _arg, session) {
     return { effect: 'none' };
   }
   return { effect: 'start-run', prompt: session.lastPrompt };
+}
+
+function cmdUndo(state) {
+  if (state.running) {
+    return rejectWhileBusy(state, '/undo');
+  }
+  return { effect: 'undo' };
 }
 
 function cmdStop(state) {

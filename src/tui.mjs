@@ -78,6 +78,7 @@ import {
   snapshotTurn,
   turnChanges,
 } from './turn-changes.mjs';
+import { applyUndo, planUndo, undoNote, undoPlanLines } from './turn-undo.mjs';
 
 // How long a first Ctrl-C waits for a confirming second press before standing
 // down. Overridable per session via options.quitConfirmMs.
@@ -160,6 +161,13 @@ export function runTui(firstPrompt, options) {
   // (specs/tui-shell-commands.yaml).
   /** @type {import('./tui-shell.mjs').HeldCommand[]} */
   let heldCommands = [];
+  // Notes for the model that the next prompt carries, like an undo
+  // (specs/tui-undo.yaml).
+  /** @type {string[]} */
+  let heldNotes = [];
+  // What /undo would put back: the last turn's snapshot and changed files,
+  // or why there is nothing (specs/tui-undo.yaml).
+  let undoable = { turn: null, reason: 'no turn has changed any files yet' };
   // Settles when the active run has unwound; null while idle.
   let runDone = null;
   let quitTimer = null;
@@ -248,9 +256,14 @@ export function runTui(firstPrompt, options) {
   }
 
   function confirm(call) {
+    return ask(call.args?.command || JSON.stringify(call.args), 'command');
+  }
+
+  // A y/n question in the approval prompt; resolves { approved }.
+  function ask(text, kind) {
     return new Promise((resolve) => {
       approvalResolve = resolve;
-      setApproval(state, call.args?.command || JSON.stringify(call.args));
+      setApproval(state, text, kind);
       requestRender();
     });
   }
@@ -321,7 +334,9 @@ export function runTui(firstPrompt, options) {
   function promptToSend(prompt) {
     let sent = prompt + mentionNote(prompt, state.mentions);
     if (prompt !== '/compact') {
+      sent += heldNotes.join('');
       sent += shellNote(heldCommands, options.shellContextMaxChars);
+      heldNotes = [];
       heldCommands = [];
     }
     return sent;
@@ -370,11 +385,13 @@ export function runTui(firstPrompt, options) {
   }
 
   // The files the turn changed (specs/tui-turn-changes.yaml), also after a
-  // failed or stopped turn; skipped once the TUI has quit.
+  // failed or stopped turn; skipped once the TUI has quit. They are also
+  // what /undo puts back.
   async function showTurnChanges(snapshot, filesChanged) {
     if (cleaned) {
       return;
     }
+    undoable = { turn: null, reason: 'the last turn changed no files' };
     try {
       const changes = await turnChanges(
         options.cwd || '.',
@@ -382,6 +399,7 @@ export function runTui(firstPrompt, options) {
         filesChanged,
         summaryOptions(),
       );
+      rememberUndoable(snapshot, changes);
       const line = formatTurnChanges(changes, options.turnSummaryMaxFiles);
       if (line && !cleaned) {
         pushLine(state, line);
@@ -389,6 +407,92 @@ export function runTui(firstPrompt, options) {
       }
     } catch (err) {
       pushLine(state, formatNotice(`changed files unknown: ${err.message}`));
+    }
+  }
+
+  function rememberUndoable(snapshot, changes) {
+    if (changes.length === 0) {
+      return;
+    }
+    if (!snapshot) {
+      undoable = {
+        turn: null,
+        reason:
+          'the last turn had no git snapshot (it needs a git repository with a commit)',
+      };
+      return;
+    }
+    undoable = { turn: { snapshot, changes }, reason: '' };
+  }
+
+  // /undo (specs/tui-undo.yaml): list what would be put back, ask, then do
+  // it. Holds the run slot so a prompt sent meanwhile waits.
+  function startUndo() {
+    const turn = undoable.turn;
+    if (!turn) {
+      pushLine(state, formatNotice(`nothing to undo: ${undoable.reason}`));
+      return;
+    }
+    runJob(async (signal) => {
+      setPhase(state, 'undo');
+      try {
+        await undoTurn(turn, signal);
+      } catch (err) {
+        pushLine(state, formatNotice(`undo failed: ${err.message}`));
+      }
+      setPhase(state, '');
+    });
+  }
+
+  async function undoTurn(turn, signal) {
+    const cwd = options.cwd || '.';
+    const plan = await planUndo(
+      cwd,
+      turn.snapshot,
+      turn.changes,
+      summaryOptions(),
+    );
+    if (!plan) {
+      pushLine(
+        state,
+        formatNotice('undo failed: git could not read the snapshot'),
+      );
+      return;
+    }
+    pushLine(state, 'undo the last turn:');
+    for (const line of undoPlanLines(plan)) {
+      pushLine(state, line);
+    }
+    if (plan.restore.length + plan.remove.length === 0) {
+      pushLine(state, formatNotice('nothing here can be undone'));
+      return;
+    }
+    const { approved } = await ask('', 'undo');
+    if (!approved || signal.aborted || cleaned) {
+      pushLine(state, formatNotice('undo cancelled; the files are unchanged'));
+      return;
+    }
+    const done = await applyUndo(cwd, turn.snapshot, plan, summaryOptions());
+    undoable = { turn: null, reason: 'the last turn was already undone' };
+    reportUndo(done);
+  }
+
+  function reportUndo(done) {
+    const count = done.restored.length + done.removed.length;
+    pushLine(state, formatNotice(`undid ${count} file${plural(count)}`));
+    if (done.failed.length > 0) {
+      pushLine(
+        state,
+        formatNotice(`could not undo: ${done.failed.join(', ')}`),
+      );
+    }
+    const note = undoNote(done);
+    if (note) {
+      heldNotes.push(note);
+      pushLine(
+        state,
+        '\x1b[2m↳ the model is told with your next prompt\x1b[0m',
+      );
     }
   }
 
@@ -682,6 +786,8 @@ export function runTui(firstPrompt, options) {
       }
     } else if (outcome.effect === 'compact') {
       startRun('/compact');
+    } else if (outcome.effect === 'undo') {
+      startUndo();
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
@@ -993,6 +1099,13 @@ function isWordRightKey(key) {
     (key.name === 'right' && (key.meta || key.ctrl)) ||
     (key.name === 'f' && key.meta && !key.ctrl)
   );
+}
+
+function plural(count) {
+  if (count === 1) {
+    return '';
+  }
+  return 's';
 }
 
 function isPrintable(str, key) {

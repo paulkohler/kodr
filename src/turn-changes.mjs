@@ -248,9 +248,15 @@ function byPath(a, b) {
   return 1;
 }
 
-// stdout, or null when git fails or times out. GIT_OPTIONAL_LOCKS=0 keeps
-// these reads from taking the index lock a concurrent git command needs.
-function git(cwd, args, options) {
+/**
+ * stdout, or null when git fails or times out. GIT_OPTIONAL_LOCKS=0 keeps
+ * these reads from taking the index lock a concurrent git command needs.
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {{ timeoutMs?: number, maxGitOutputBytes?: number }} options
+ * @returns {Promise<string|null>}
+ */
+export function git(cwd, args, options) {
   return new Promise((resolvePromise) => {
     execFile(
       'git',

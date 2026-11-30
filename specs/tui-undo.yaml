@@ -1,0 +1,72 @@
+name: tui-undo
+status: implemented
+
+description: >
+  /undo in the TUI puts back the files the last turn changed: tracked files
+  return to their content before the turn and files the turn created are
+  deleted. The conversation stays, so the next prompt can be "that was
+  wrong, try X instead". Without it, a turn that rewrote the wrong files
+  means picking through `git diff` by hand -- and a small local model given
+  a risky task makes that turn often. It reuses the git snapshot each turn
+  already takes for its changed-files line (specs/tui-turn-changes.yaml).
+
+inputs:
+  turnSummaryTimeoutMs:
+    type: number
+    required: false
+    description: >
+      Time allowed for each git call /undo makes, shared with the
+      changed-files line. options.turnSummaryTimeoutMs; default 5000ms.
+
+constraints:
+  - >
+    Only the most recent turn can be undone, and only once: after a turn
+    with a snapshot that changed files, /undo has those files to put back;
+    a later turn (or a turn that changed nothing, or one without a snapshot
+    -- outside git, no commits, git failed) replaces or clears that, and so
+    does a finished undo. /compact and `!` commands don't count as turns.
+    With nothing to undo, /undo says why in a notice.
+  - >
+    /undo is rejected while a turn or `!` command is running. It holds the
+    run slot itself from the listing to the answer, so a prompt sent
+    meanwhile is queued, not started against half-restored files.
+  - >
+    The plan, per changed file: one in the snapshot is restored to its
+    snapshot content (`git restore --source=<snapshot> --worktree`, which
+    also brings back a file the turn deleted); one not in the snapshot and
+    not an untracked file before the turn was created by the turn and is
+    deleted; one that was untracked before the turn has no copy in the
+    snapshot and is left as it is, listed as such -- deleting it would lose
+    the user's own file. Paths are literal (never globs).
+  - >
+    /undo lists the plan in the scrollback (`restore a.txt`, `delete
+    notes.md`, `can't restore b.txt -- untracked before the turn`) and asks
+    `undo these changes? [y/N]` in the approval prompt; y undoes, n, Enter,
+    or Esc keeps everything. Edits you made to those files after the turn
+    are put back too -- the listing is the check. A plan with nothing it
+    can do says so without asking.
+  - >
+    Undo touches only working-tree files, never the index, commits, or
+    branches: a commit the turn made stays, and its files return to their
+    content before the turn as uncommitted changes. A file that can't be
+    restored or deleted is reported by name; the rest still are.
+  - >
+    After an undo the next prompt carries a note telling the model which
+    files were restored and deleted (it otherwise believes its edits are
+    there), marked in the scrollback like a held `!` command.
+
+tests:
+  unit:
+    - planUndo restores files from the snapshot, deletes files the turn created, and keeps files that were untracked before the turn
+    - applyUndo restores edited and deleted tracked files and deletes created ones without touching the index or commits
+    - undoNote tells the model what was restored and deleted
+    - /undo is rejected while a run is active
+    - /undo in the running TUI lists the plan, undoes the last turn on y, and says there is nothing left to undo after
+    - /undo answered n keeps the files
+
+deliverables:
+  - src/turn-undo.mjs (plan, apply, note)
+  - the /undo command in src/tui-commands.mjs, the flow in src/tui.mjs
+  - the undo prompt in src/tui-render.mjs
+  - test/turn-undo.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

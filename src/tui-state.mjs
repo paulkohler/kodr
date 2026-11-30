@@ -22,7 +22,7 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {string} input
  * @property {number} cursor
  * @property {string|null} queued
- * @property {{ command: string }|null} approval
+ * @property {{ command: string, kind: string }|null} approval - kind: 'command' (run_command) or 'undo' (specs/tui-undo.yaml)
  * @property {boolean} running
  * @property {number|null} runStartedAt
  * @property {number} lastPromptTokens - The last model call's prompt size
@@ -73,7 +73,8 @@ export function createTuiState(init = {}) {
     input: '',
     cursor: 0,
     queued: null,
-    // { command } while awaiting a run_command approval keypress, else null.
+    // { command, kind } while awaiting a y/n keypress -- a run_command
+    // approval or an /undo confirmation -- else null.
     approval: null,
     running: false,
     runStartedAt: null,
@@ -576,12 +577,13 @@ export function noteOnce(state, text) {
 }
 
 /**
- * Enter approval mode for a pending command.
+ * Enter approval mode: a pending command, or another y/n question.
  * @param {TuiState} state
  * @param {string} command
+ * @param {string} [kind] - 'command' or 'undo'
  */
-export function setApproval(state, command) {
-  state.approval = { command };
+export function setApproval(state, command, kind = 'command') {
+  state.approval = { command, kind };
 }
 
 /**

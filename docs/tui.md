@@ -33,6 +33,16 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   just before the turn (`git stash create`, which changes nothing), so edits
   you had already made don't count; elsewhere it lists the file names.
   `/diff` still shows the whole session.
+- **`/undo` the last turn.** `/undo` lists what it would do to the files the
+  last turn changed — `restore` a file to its content before the turn,
+  `delete` a file the turn created — and asks `y/n`. The conversation stays,
+  and your next prompt tells the model its edits are gone, so you can follow
+  up with "that was wrong, try X instead". It only works on the most recent
+  turn, once, and needs the git snapshot (a repository with a commit). It
+  never touches the index, commits, or branches, and it leaves a file that
+  was untracked before the turn alone, since git has no copy of it. Edits you
+  made to those files after the turn are put back too, so read the list
+  first.
 - **Context meter.** The header shows the last call's tokens and how full the
   context window is (`12450 in / 210 out · 38% ctx`), turning yellow from 60%
   and red from 80%, where the next turn compacts. `/context` has the detail.
@@ -160,7 +170,7 @@ so `/help` is the safe way to see what's actually recognized.
 
 Most commands work mid-run (they act on the session, not the model). A few
 that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
-`/model`, `/test` — are declined with a notice while a run is active.
+`/undo`, `/model`, `/test` — are declined with a notice while a run is active.
 
 | Command                 | What it does                                                   |
 | ----------------------- | -------------------------------------------------------------- |
@@ -168,6 +178,7 @@ that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
 | `/compact`              | Compress the conversation into a summary and continue          |
 | `/clear`, `/new`        | Start a fresh conversation, dropping the prior history         |
 | `/retry`                | Re-run the last prompt fresh, discarding that turn's result    |
+| `/undo`                 | Put back the files the last turn changed, after asking          |
 | `/stop`, `/cancel`      | Abort the in-flight run or `!` command without quitting       |
 | `/model [id]`           | Show the current model, or switch to another for the next turn |
 | `/provider`             | Show the current provider                                      |

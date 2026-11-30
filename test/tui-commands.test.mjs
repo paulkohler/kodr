@@ -293,6 +293,16 @@ describe('dispatchCommand', () => {
     assert.match(plain(state).join('\n'), /unavailable while a run is active/);
   });
 
+  it('/undo is rejected while a run is active', () => {
+    const state = createTuiState();
+    setRunning(state, true);
+    const busy = dispatchCommand('/undo', state, makeSession());
+    assert.equal(busy.effect, 'none');
+    assert.match(plain(state).join('\n'), /\/undo is unavailable while a run/);
+    setRunning(state, false);
+    assert.equal(dispatchCommand('/undo', state, makeSession()).effect, 'undo');
+  });
+
   it("/context prints the window and the last call's token counts", () => {
     const state = createTuiState();
     state.lastPromptTokens = 2048;
