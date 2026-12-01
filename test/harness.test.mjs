@@ -574,6 +574,65 @@ describe('run failure artifacts', () => {
   });
 });
 
+describe('read-only run', () => {
+  it('a read-only run skips the verify command', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-read-only-'));
+    const marker = join(cwd, 'verified');
+    let chatCalls = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/api/v0/models') {
+        res.writeHead(404);
+        res.end('not found');
+        return;
+      }
+      chatCalls++;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (chatCalls === 1) {
+        // An approved command touches the workspace, which would otherwise
+        // run the verify command.
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\\"command\\":\\"echo hi\\"}"}}]}}]}\n\n' +
+            'data: [DONE]\n\n',
+        );
+        return;
+      }
+      res.end(
+        'data: {"choices":[{"delta":{"role":"assistant","content":"the plan"}}]}\n\ndata: [DONE]\n\n',
+      );
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    try {
+      const asked = [];
+      const result = await run('plan it', {
+        cwd,
+        baseUrl: `http://127.0.0.1:${port}`,
+        model: 'test',
+        quiet: true,
+        noSave: true,
+        readOnly: true,
+        confirm: async (call) => {
+          asked.push(call.args.command);
+          return { approved: true };
+        },
+        testCommand: `node -e "require('fs').writeFileSync(process.argv[1],'1')" ${JSON.stringify(marker)}`,
+      });
+      assert.equal(result.stoppedReason, 'complete');
+      assert.equal(result.response, 'the plan');
+      assert.deepEqual(asked, ['echo hi']);
+      assert.equal(result.verification, undefined);
+      await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('no-op completion', () => {
   it('flags a run that completes without touching the workspace', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-noop-'));

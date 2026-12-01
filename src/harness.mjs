@@ -266,6 +266,9 @@ export {
  *   run_command tool call (see specs/tui.yaml). Off by default.
  * @param {function} [options.confirm] - (call) => Promise<{ approved }>; the approval
  *   channel used when approveCommands is on (the TUI supplies this)
+ * @param {boolean} [options.readOnly] - Read-only run: file-changing tools are
+ *   refused, every run_command asks confirm(), and the phases after the build
+ *   loop are skipped (see specs/read-only-run.yaml)
  * @param {AbortSignal} [options.signal] - Cancellation signal (see specs/cancel.yaml).
  *   When it fires, the in-flight model request's socket is destroyed and the run
  *   stops with stoppedReason "cancelled" — the CLI wires it to SIGINT, the ACP
@@ -294,7 +297,11 @@ export async function run(prompt, options) {
   const costCeilingUsd = maxCostUsd(options.maxCostUsd);
   const commandTimeoutMs = resolveCommandTimeoutMs(options.commandTimeoutMs);
   const runsDir = resolveRunsDir(cwd, options.runsDir);
-  const rawThenFixCommits = rawThenFixCommitsEnabled(options.rawThenFixCommits);
+  // A read-only run is the build loop alone: nothing after it that runs
+  // commands or writes (specs/read-only-run.yaml).
+  const readOnly = options.readOnly === true;
+  const rawThenFixCommits =
+    rawThenFixCommitsEnabled(options.rawThenFixCommits) && !readOnly;
   const noSave = isSaveDisabled(options.noSave);
   // The run's one-way output channel (specs/reporter.yaml). Constructed once
   // here at the harness boundary and threaded down; quiet just selects the
@@ -578,6 +585,7 @@ export async function run(prompt, options) {
       onDebug: onModelDebug,
       approveCommands: options.approveCommands,
       confirm: options.confirm,
+      readOnly,
       signal: options.signal,
       maxCostUsd: costCeilingUsd,
     });
@@ -643,7 +651,7 @@ export async function run(prompt, options) {
     // the first Stop hook, followed by any in .kodr/hooks.json. Each hook gates
     // on whether the workspace was touched (writes or shell commands), unless it
     // opts in with runWhenUnchanged. A failing blocking hook feeds back to heal.
-    if (stoppedReason === 'complete') {
+    if (stoppedReason === 'complete' && !readOnly) {
       const touchedWorkspace =
         tools.filesChanged().length > 0 || tools.commandsRun() > 0;
       // A run can legitimately finish untouched (a question-answering task),
@@ -807,7 +815,7 @@ export async function run(prompt, options) {
     // changed, on the review model if one's configured. Never lets a review
     // failure overwrite an otherwise-successful build result -- it's an
     // added opinion, not part of the outcome the run is judged on.
-    if (options.reviewModel) {
+    if (options.reviewModel && !readOnly) {
       if (cancelled()) {
         // Checked before the stoppedReason branch below: a cancel during
         // verify leaves stoppedReason "complete", and the review pass is the
@@ -880,19 +888,20 @@ export async function run(prompt, options) {
     // the whole feature -- --memory-auto-apply writes directly to
     // MEMORY.md at the workspace root, unrelated to runsDir hygiene, and
     // must keep working under --no-save.
-    if (isMemoryEnabled(options.memory) && cancelled()) {
+    const memoryOn = isMemoryEnabled(options.memory) && !readOnly;
+    if (memoryOn && cancelled()) {
       // The bug this guards: the retrospective gates on isMemoryEnabled and a
       // non-zero tool-turn count, never on how the run ended -- so a run the
       // operator just aborted went straight on to open a brand-new model call.
       // Recorded rather than left undefined, so --json can tell "memory off"
       // apart from "memory on, but the run was cancelled first".
       result.memory = memorySkippedForCancel();
-    } else if (isMemoryEnabled(options.memory) && outOfMoney()) {
+    } else if (memoryOn && outOfMoney()) {
       // The retrospective is the last thing a run does and the easiest to go
       // without: a run that has spent its budget should not buy one more
       // model call to reflect on how it went.
       result.memory = memorySkippedForCostBudget(costCeilingUsd);
-    } else if (isMemoryEnabled(options.memory)) {
+    } else if (memoryOn) {
       reporter.phase('memory');
       try {
         result.memory = await runMemoryRetrospective({

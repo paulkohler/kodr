@@ -236,7 +236,9 @@ constraints:
     KODR_MAX_REPEAT_TOOL_ERRORS) stops the loop with stoppedReason "stuck"
     rather than spending the rest of the budget. The ceiling is configurable,
     per the operational-limits rule. Denied calls (approval/PreToolUse) are the
-    operator's choice, not a malformed model call, so they are excluded.
+    operator's choice, not a malformed model call, so they are excluded. A
+    read-only run's refusal of a write (specs/read-only-run.yaml) is
+    counted: a model that keeps trying to write is looping on its own.
   - >
     Successful repeated tool-call cycles are stopped by the guard in
     specs/repeated-tool-cycle.yaml; both the main run and heal loop share it

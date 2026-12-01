@@ -1,0 +1,62 @@
+name: read-only-run
+status: implemented
+
+description: >
+  A run that can look but not touch: the model reads, lists, searches,
+  and loads skills as usual, but a call that would change a file is
+  refused, and every shell command needs the user's yes. It is what the
+  TUI's plan mode (specs/tui-plan-mode.yaml) runs, so the model can
+  investigate and propose before anything changes.
+
+approach: >
+  Enforced at the tool loop's dispatch gate, not by taking tools off the
+  list. The tool definitions and system prompt are part of the prompt
+  prefix that LM Studio and llama.cpp keep cached; offering a different
+  tool set for a read-only turn would throw that cache away each time the
+  mode changes, re-processing the whole conversation on a local model.
+  Small models also keep calling tools they saw earlier in the
+  conversation, so a vanished tool turns into "unknown tool" errors
+  anyway. Refusing the call keeps the prefix identical and tells the
+  model why.
+
+  The read-only phases of review and goal judging take the other route
+  (allowedTools), which is right for them: they are fresh conversations
+  with no prefix to keep.
+
+inputs:
+  readOnly:
+    type: boolean
+    required: false
+    description: >
+      Run read-only. options.readOnly to run(), params.readOnly to
+      runToolLoop. Off by default.
+
+constraints:
+  - >
+    Tools that only read run freely: read_file, list_files, search,
+    load_skill, and view_image. It is an allow-list, so a tool added
+    later is refused until it is listed here as read-only.
+  - >
+    Any other tool is refused without running, and the model gets an
+    error saying it is read-only and to describe the change instead:
+    `write_file is not available in a read-only run: describe the change
+    in your reply instead of making it`. PreToolUse hooks don't run for a
+    refused call. The refusal counts toward the repeated-error ceiling
+    (specs/harness.yaml), so a model that keeps trying to write stops as
+    stuck instead of spending the run.
+  - >
+    run_command always goes to confirm(), whether or not approveCommands is
+    on, since any command can write. With no confirm channel (a headless
+    run) it is refused. The caller's confirm decides; the TUI's asks every
+    time in plan mode, even for commands it would otherwise always allow.
+  - >
+    The phases after the build loop that run commands or write are
+    skipped: Stop hooks and the verify command, heal, raw-then-fix
+    commits, the review pass, and the memory retrospective. The result
+    reports the build loop alone.
+
+tests:
+  unit:
+    - a read-only tool loop runs the read tools, refuses write_file with the read-only error, and asks confirm for run_command
+    - a read-only tool loop refuses run_command when there is no confirm channel
+    - a read-only run skips the verify command

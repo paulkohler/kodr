@@ -1745,3 +1745,63 @@ describe('the run cost budget', () => {
     assert.equal(loop.finalText, 'done');
   });
 });
+
+describe('read-only runs', () => {
+  it('a read-only tool loop runs the read tools, refuses write_file with the read-only error, and asks confirm for run_command', async () => {
+    const client = scriptedClient([
+      toolCallTurn('read_file', { path: 'a.txt' }),
+      toolCallTurn('write_file', { path: 'a.txt', content: 'x' }),
+      toolCallTurn('run_command', { command: 'git log' }),
+      toolCallTurn('run_command', { command: 'rm -rf x' }),
+      finalTurn('Plan: 1. change a.txt'),
+    ]);
+    const tools = recordingTools();
+    const asked = [];
+    const messages = [];
+    const loop = await runToolLoop({
+      client,
+      modelId: 'm',
+      messages,
+      tools,
+      readOnly: true,
+      confirm: async (call) => {
+        asked.push(call.args.command);
+        return { approved: call.args.command === 'git log' };
+      },
+    });
+    assert.equal(loop.completed, true);
+    assert.deepEqual(
+      tools.dispatched.map((d) => /** @type {any} */ (d).name),
+      ['read_file', 'run_command'],
+    );
+    assert.deepEqual(asked, ['git log', 'rm -rf x']);
+    const results = messages
+      .filter((m) => m.role === 'tool')
+      .map((m) => m.content);
+    assert.match(
+      results[1],
+      /write_file is not available in a read-only run: describe the change in your reply/,
+    );
+    assert.match(results[3], /not approved/);
+  });
+
+  it('a read-only tool loop refuses run_command when there is no confirm channel', async () => {
+    const client = scriptedClient([
+      toolCallTurn('run_command', { command: 'ls' }),
+      finalTurn('done'),
+    ]);
+    const tools = recordingTools();
+    const messages = [];
+    await runToolLoop({
+      client,
+      modelId: 'm',
+      messages,
+      tools,
+      readOnly: true,
+      approveCommands: true,
+    });
+    assert.deepEqual(tools.dispatched, []);
+    const result = messages.find((m) => m.role === 'tool');
+    assert.match(result.content, /needs the user to approve it/);
+  });
+});

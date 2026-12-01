@@ -268,6 +268,8 @@ export function isCostBudgetExceeded(spentUsd, ceilingUsd) {
  *   each run_command tool call (see specs/tui.yaml). Off by default.
  * @param {function} [params.confirm] - (call) => Promise<{ approved }>; the
  *   approval channel used when approveCommands is on
+ * @param {boolean} [params.readOnly] - Refuse tools that change files and
+ *   send every run_command to confirm() (see specs/read-only-run.yaml)
  * @param {AbortSignal} [params.signal] - Cancellation signal (see specs/cancel.yaml).
  *   Checked between turns and passed to each chat request: an abort mid-request
  *   destroys the socket and the loop stops with stoppedReason "cancelled".
@@ -309,12 +311,7 @@ export async function runToolLoop(params) {
   const outputLoop = outputLoopConfig(params);
   const loopedReplyLimit = maxLoopedReplies(params.maxLoopedReplies);
   let loopedReplies = 0;
-  // Approval gate: only active when both opted in and given a channel, so the
-  // default (and every non-TUI run) executes commands exactly as before.
-  const gate =
-    params.approveCommands && params.confirm
-      ? { confirm: params.confirm }
-      : null;
+  const gate = approvalGate(params);
 
   const usage = { prompt: 0, completion: 0, cost: 0 };
   // The most recent call's own counts: its prompt is the conversation's
@@ -1034,6 +1031,15 @@ async function dispatchTool(
 ) {
   reporter.toolCall({ name: call.name, args: call.args });
 
+  // Counted like a failed call: a model that keeps trying to write in a
+  // read-only run is the model's loop, not the operator's choice.
+  const readOnly = denyByReadOnly(call, gate);
+  if (readOnly) {
+    const refused = trackRepeat(call.name, readOnly, repeatTracker);
+    reporter.toolResult({ name: call.name, result: refused });
+    return refused;
+  }
+
   const unapproved = await denyByApproval(call, gate);
   if (unapproved) {
     reporter.toolResult({ name: call.name, result: unapproved });
@@ -1222,15 +1228,65 @@ function buildHookCtx(params) {
   };
 }
 
+// The tools a read-only run lets through (specs/read-only-run.yaml); an
+// allow-list, so a new tool stays refused until someone decides it only reads.
+const READ_ONLY_TOOLS = new Set([
+  'read_file',
+  'list_files',
+  'search',
+  'load_skill',
+  'view_image',
+]);
+
+/**
+ * The approval gate, or null for none. Command approval is only active when
+ * both opted in and given a channel, so the default (and every non-TUI run)
+ * executes commands exactly as before; a read-only run always has a gate.
+ * @returns {{ confirm: function|null, readOnly: boolean }|null}
+ */
+function approvalGate(params) {
+  if (params.readOnly) {
+    return { confirm: params.confirm || null, readOnly: true };
+  }
+  if (params.approveCommands && params.confirm) {
+    return { confirm: params.confirm, readOnly: false };
+  }
+  return null;
+}
+
+/**
+ * A read-only run's refusal of a tool that isn't on the read list, else null.
+ * run_command is left to the approval below.
+ * @returns {object|null}
+ */
+function denyByReadOnly(call, gate) {
+  if (!gate?.readOnly || READ_ONLY_TOOLS.has(call.name)) {
+    return null;
+  }
+  if (call.name === 'run_command') {
+    return null;
+  }
+  return {
+    error: `${call.name} is not available in a read-only run: describe the change in your reply instead of making it`,
+  };
+}
+
 /**
  * Command approval (see specs/tui.yaml): when the gate is active, ask the
  * caller's confirm() before a run_command runs. Returns an error result when
  * denied, else null. Only run_command is gated; every other tool runs freely.
+ * A read-only run with no channel to ask refuses it.
  * @returns {Promise<object|null>}
  */
 async function denyByApproval(call, gate) {
   if (!gate || call.name !== 'run_command') {
     return null;
+  }
+  if (!gate.confirm) {
+    return {
+      error:
+        'run_command needs the user to approve it in a read-only run, and there is no one to ask',
+    };
   }
   const { approved } = await gate.confirm(call);
   if (approved) {
