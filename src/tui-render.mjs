@@ -213,13 +213,17 @@ function headerLine(state, now) {
       ? `${CYAN}▸ ${state.phase}${RESET}`
       : state.status;
   const queued = state.queued ? `${DIM} (queued)${RESET}` : '';
+  let plan = '';
+  if (state.planMode) {
+    plan = `${BOLD}${YELLOW}PLAN${RESET}  `;
+  }
   const tokens = `${DIM}${state.lastPromptTokens} in / ${state.lastCompletionTokens} out${RESET}${contextMeter(state)}`;
   const cost = state.cost ? `  ${DIM}$${state.cost.toFixed(4)}${RESET}` : '';
   const elapsed =
     state.running && state.runStartedAt !== null
       ? `  ${DIM}${Math.round((now - state.runStartedAt) / 1000)}s${RESET}`
       : '';
-  return `${BOLD}kodr${RESET} ${DIM}${state.model}${RESET}  ${phase}${queued}  ${tokens}${cost}${elapsed}`;
+  return `${BOLD}kodr${RESET} ${DIM}${state.model}${RESET}  ${plan}${phase}${queued}  ${tokens}${cost}${elapsed}`;
 }
 
 // The meter turns yellow from this share of the window, red from the
@@ -492,6 +496,12 @@ function hintLines(state, cols, maxRows) {
   // Ctrl+O's expanded view says how to leave it (specs/tui-tool-output.yaml).
   if (state.expanded) {
     first = `ctrl-o: collapse · ${first}`;
+  }
+  // Plan mode says how to leave it (specs/tui-plan-mode.yaml).
+  if (state.planMode) {
+    return [
+      `${DIM}${first} · shift+tab: leave plan mode · shift+enter: newline · /help${RESET}`,
+    ];
   }
   return [
     `${DIM}${first} · shift+enter: newline · ctrl-p: history · pgup: scroll · /help${RESET}`,

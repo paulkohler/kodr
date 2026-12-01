@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { isRunRecordFilename, sanitizePriorMessages } from './cli.mjs';
 import { formatToolCall, formatToolResult } from './format.mjs';
 import { PROMPT_ECHO } from './tui-commands.mjs';
+import { PLAN_NOTE_START, PLAN_OFF_NOTE_START } from './tui-plan.mjs';
 import { renderMarkdown } from './tui-render.mjs';
 import { toolDetailLines } from './tui-tool-output.mjs';
 
@@ -21,11 +22,14 @@ const DIM = '\x1b[2m';
 const RESET = '\x1b[0m';
 
 // Where the notes kodr appends to a sent prompt begin (src/mentions.mjs,
-// src/turn-undo.mjs, src/tui-shell.mjs), in the order they are appended.
+// src/turn-undo.mjs, src/tui-shell.mjs, src/tui-plan.mjs); the earliest one
+// found ends the typed text.
 const NOTE_STARTS = [
   '\n\nPaths mentioned above, relative to the workspace',
   '\n\nThe user undid the file changes of your previous turn.',
   '\n\nShell commands the user ran in the workspace before this message',
+  PLAN_NOTE_START,
+  PLAN_OFF_NOTE_START,
 ];
 
 /**

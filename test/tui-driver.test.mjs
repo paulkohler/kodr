@@ -1039,6 +1039,36 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('/undo after a plan turn that changed nothing still puts back the build turn', async () => {
+    const model = await startStubModel(() => {}, writeNotesThenAnswer);
+    const cwd = await gitWorkspace('kodr-tui-plan-undo-');
+    try {
+      const io = makeIo();
+      const done = runTui('write the notes', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('changed notes.md'), 5000);
+      io.stdin.write('/plan\r');
+      await waitFor(() => io.frame().includes('plan mode on'));
+      io.stdin.write('what next?\r');
+      await waitFor(() => model.chats() === 3, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      io.stdin.write('/undo\r');
+      await waitFor(() => io.frame().includes('undo these changes?'));
+      assert.match(io.frame(), /delete notes\.md/);
+      io.stdin.write('n');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('/undo answered n keeps the files', async () => {
     const model = await startStubModel(() => {}, writeNotesThenAnswer);
     const cwd = await gitWorkspace('kodr-tui-undo-no-');
@@ -1182,6 +1212,118 @@ describe('tui driver (in-process)', () => {
       await waitFor(() =>
         /always allowed this session:\s+echo one/.test(io.frame()),
       );
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('Shift+Tab in the running TUI turns plan mode on, the prompt carries the note and a write is refused, and after switching off the next prompt is told it can write', async () => {
+    const bodies = [];
+    const model = await startStubModel(
+      (body) => bodies.push(JSON.parse(body)),
+      (res, chat) => {
+        if (chat === 1 || chat === 3) {
+          res.end(writeFileChunk('notes.md', 'a\n'));
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"1. add notes.md"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-plan-'));
+    const lastUser = (body) =>
+      body.messages.filter((m) => m.role === 'user').at(-1).content;
+    const header = () => io.frame().split('\n')[0];
+    const io = makeIo();
+    try {
+      const done = runTui('', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('enter: send'));
+      io.stdin.write('\x1b[Z'); // Shift+Tab
+      await waitFor(() => io.frame().includes('plan mode on'));
+      assert.match(header(), /PLAN/);
+      assert.match(io.frame(), /shift\+tab: leave plan mode/);
+      io.stdin.write('plan it\r');
+      await waitFor(() => model.chats() === 2, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      assert.match(
+        lastUser(bodies[0]),
+        /^plan it\n\nPlan mode is on for this message:/,
+      );
+      const refusal = bodies[1].messages.find((m) => m.role === 'tool');
+      assert.match(refusal.content, /not available in a read-only run/);
+      assert.throws(() => readFileSync(join(cwd, 'notes.md')), /ENOENT/);
+      assert.ok(io.frame().includes('› plan it'));
+      assert.ok(
+        !io.frame().includes('Plan mode is on'),
+        'the echo keeps the prompt as typed',
+      );
+
+      io.stdin.write('\x1b[Z');
+      await waitFor(() => io.frame().includes('plan mode off'));
+      assert.doesNotMatch(header(), /PLAN/);
+      io.stdin.write('go ahead\r');
+      await waitFor(() => model.chats() === 4, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      assert.equal(
+        lastUser(bodies[2]),
+        'go ahead\n\nPlan mode is off: you can change files again.',
+      );
+      assert.equal(readFileSync(join(cwd, 'notes.md'), 'utf8'), 'a\n');
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await model.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('a command in a plan turn asks even when it is always allowed', async () => {
+    const model = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1 || chat === 3) {
+          res.end(runCommandChunk('echo one'));
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-plan-ask-'));
+    try {
+      const io = makeIo();
+      const done = runTui('first', {
+        ...baseOptions,
+        baseUrl: model.baseUrl,
+        cwd,
+        approveCommands: true,
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('run command: echo one'), 5000);
+      io.stdin.write('a');
+      await waitFor(() => model.chats() === 2, 5000);
+      await waitFor(() => io.frame().includes('enter: send'), 5000);
+      io.stdin.write('/approve\r'); // approval off, too
+      await waitFor(() => io.frame().includes('command approval off'));
+      io.stdin.write('\x1b[Z');
+      await waitFor(() => io.frame().includes('plan mode on'));
+      io.stdin.write('second\r');
+      await waitFor(() => io.frame().includes('run command: echo one'), 5000);
+      assert.match(io.frame(), /y: run · a: always · n: skip/);
+      io.stdin.write('y');
+      await waitFor(() => model.chats() === 4, 5000);
       io.stdin.write('/exit\r');
       await done;
     } finally {
@@ -1605,6 +1747,12 @@ async function gitWorkspace(prefix) {
   git(cwd, 'init', '-q');
   git(cwd, 'commit', '-q', '--allow-empty', '-m', 'init');
   return cwd;
+}
+
+// One streamed answer calling write_file with the content.
+function writeFileChunk(path, content) {
+  const args = JSON.stringify(JSON.stringify({ path, content }));
+  return `data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write_file","arguments":${args}}}]}}]}\n\ndata: [DONE]\n\n`;
 }
 
 // One streamed answer calling run_command with the command.

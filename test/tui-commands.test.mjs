@@ -490,6 +490,13 @@ describe('dispatchCommand', () => {
     assert.match(plain(empty).join('\n'), /nothing to copy yet/);
   });
 
+  it('/plan returns the plan effect', () => {
+    const state = createTuiState();
+    assert.equal(dispatchCommand('/plan', state, makeSession()).effect, 'plan');
+    setRunning(state, true);
+    assert.equal(dispatchCommand('/plan', state, makeSession()).effect, 'plan');
+  });
+
   it('/diff and /doctor defer to the shell via an effect', () => {
     const s1 = createTuiState();
     assert.equal(dispatchCommand('/diff', s1, makeSession()).effect, 'diff');

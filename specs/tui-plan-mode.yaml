@@ -1,0 +1,80 @@
+name: tui-plan-mode
+status: implemented
+
+description: >
+  Plan mode in the TUI: Shift+Tab (or /plan) switches it on, and until it
+  is switched off each prompt runs read-only (specs/read-only-run.yaml) --
+  the model reads and searches the workspace and answers with a plan, but
+  can't change a file, and every command it wants asks first. You read the
+  plan, push back, refine it over a few turns, then switch plan mode off and
+  tell it to go. With a small local model a wrong guess is cheap to correct
+  in words and expensive to clean up in files.
+
+  The plan stays in the conversation, so the build turn has everything the
+  model read while planning. That is the lesson of the parked `--plan`
+  branch (plan-poc, NEXT.md): splitting one investigation into separate
+  step conversations, each starting from a one-line handoff, did worse than
+  one continuous loop. Here nothing is split; you are the planner's judge.
+
+inputs:
+  planMode:
+    type: boolean
+    required: false
+    description: >
+      state.planMode, toggled by Shift+Tab and /plan. Off at start.
+
+constraints:
+  - >
+    Shift+Tab (`CSI Z`, or the kitty / modifyOtherKeys Shift+Tab, which the
+    key decoder turns into `CSI Z`) and /plan toggle plan mode at the input,
+    also while a turn runs. A notice says which mode is now on; the header
+    shows a `PLAN` badge while it is on, and the hint row says Shift+Tab
+    leaves it. Tab alone still completes.
+  - >
+    A prompt sent in plan mode runs read-only. A turn keeps the mode it
+    started in: switching mid-turn applies to the next prompt (the notice
+    says so), including one already queued. /compact and `!` commands are
+    not prompts and are unaffected.
+  - >
+    Every run_command in a plan turn asks, even with /approve off and even
+    for a command answered `a` (always) before: a command is how a read-only
+    turn could still write, so plan mode never runs one unseen. Answering
+    `a` still adds it to the always-allowed list for normal turns.
+  - >
+    The prompt carries a note (`Plan mode is on for this message: ...`)
+    telling the model it can read but not change files, and asking for a
+    plan: a short numbered list of the changes, each naming the files and
+    what changes in them, and how to check the result -- the fewest steps
+    that do the job, a small change being one step. The sizing rules come
+    from plan-poc's planner prompt, which padded plans without them. The
+    echo, history, and /retry keep the prompt as typed, and a resumed
+    conversation leaves the note off (specs/tui-resume.yaml).
+  - >
+    Switching plan mode off after a plan turn holds a note for the next
+    prompt (`Plan mode is off: you can change files again.`), since the
+    conversation is full of plan-mode notes and a small model otherwise
+    keeps refusing to write. Switching back on before sending drops it.
+  - >
+    Leaving plan mode is explicit: nothing is typed or sent for you. The
+    next prompt -- "go ahead", or the plan edited -- is yours.
+  - >
+    A plan turn that changed no files leaves /undo's target alone, so /undo
+    after a build turn and a plan turn about it still puts back the build
+    turn's files. A plan turn whose approved commands changed files becomes
+    the target, as any turn does.
+
+tests:
+  unit:
+    - the key decoder turns a kitty or modifyOtherKeys Shift+Tab into CSI Z
+    - the header shows PLAN and the hint says shift+tab leaves it while plan mode is on
+    - /plan returns the plan effect
+    - typedPrompt leaves the plan-mode notes off
+    - Shift+Tab in the running TUI turns plan mode on, the prompt carries the note and a write is refused, and after switching off the next prompt is told it can write
+    - a command in a plan turn asks even when it is always allowed
+    - /undo after a plan turn that changed nothing still puts back the build turn
+
+deliverables:
+  - src/tui-plan.mjs (notes)
+  - Shift+Tab in src/tui-input.mjs and src/tui.mjs, the badge and hint in src/tui-render.mjs, /plan in src/tui-commands.mjs
+  - test/tui-input.test.mjs, test/tui-render.test.mjs, test/tui-commands.test.mjs, test/tui-resume.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

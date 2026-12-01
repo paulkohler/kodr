@@ -37,7 +37,7 @@ constraints:
     begins with them, then a dim `── earlier conversation above ──` line.
     Each user message is echoed like a typed prompt (`› text`), with the
     notes kodr appended when sending it -- @mention paths, `!` command
-    output, the /undo note -- left off, since you never typed them; an
+    output, the /undo note, the plan-mode notes -- left off, since you never typed them; an
     image part shows as `[image]`. Assistant text is rendered as Markdown,
     as when it streamed; reasoning is not shown. Each tool call shows its
     call line and result summary, with the result's full output as Ctrl+O

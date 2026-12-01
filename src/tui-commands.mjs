@@ -67,7 +67,7 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | copy | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | copy | plan | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  * @property {number} [number] - The listed conversation, for effect resume
  * @property {{ text: string, label: string, blocks: number }} [copy] - What to copy, for effect copy
@@ -99,6 +99,11 @@ export const COMMANDS = [
     names: ['undo'],
     summary: 'put back the files the last turn changed',
     run: cmdUndo,
+  },
+  {
+    names: ['plan'],
+    summary: 'toggle plan mode: read and plan, no file changes (shift+tab)',
+    run: cmdPlan,
   },
   {
     names: ['stop', 'cancel'],
@@ -522,6 +527,11 @@ function cmdNotify(state, _arg, session) {
     note(state, 'notifications off');
   }
   return { effect: 'none' };
+}
+
+// specs/tui-plan-mode.yaml: the shell toggles it, as Shift+Tab does.
+function cmdPlan() {
+  return { effect: 'plan' };
 }
 
 // specs/tui-copy.yaml: the shell sends the text to the clipboard.

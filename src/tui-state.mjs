@@ -18,6 +18,7 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {{ line: number, column: number }|null} scrollAnchor
  * @property {Map<number, string[]>} details - Expanded-view lines under a scrollback line
  * @property {boolean} expanded - Whether Ctrl+O's expanded view is showing
+ * @property {boolean} planMode - Prompts run read-only (specs/tui-plan-mode.yaml)
  * @property {string} stream
  * @property {string} input
  * @property {number} cursor
@@ -68,6 +69,7 @@ export function createTuiState(init = {}) {
     // (specs/tui-tool-output.yaml), keyed by scrollback index.
     details: new Map(),
     expanded: false,
+    planMode: false,
     // In-progress streamed assistant text, not yet flushed into scrollback.
     stream: '',
     input: '',

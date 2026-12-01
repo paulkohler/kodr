@@ -118,6 +118,17 @@ describe('contextMeter', () => {
     assert.match(frame.replace(ANSI_SGR, ''), /12450 in \/ 210 out · 38% ctx/);
   });
 
+  it('the header shows PLAN and the hint says shift+tab leaves it while plan mode is on', () => {
+    const state = createTuiState();
+    const size = { rows: 10, cols: 120 };
+    const before = renderFrame(state, size, 0).replace(ANSI_SGR, '');
+    assert.doesNotMatch(before, /PLAN|leave plan mode/);
+    state.planMode = true;
+    const frame = renderFrame(state, size, 0).replace(ANSI_SGR, '');
+    assert.match(frame, /kodr model {2}PLAN {2}idle/);
+    assert.match(frame, /shift\+tab: leave plan mode/);
+  });
+
   it('the context meter is dim below 60%, yellow from 60%, and red from the compaction threshold', () => {
     assert.ok(meterFor(5000, 10000).includes('\x1b[2m50% ctx'));
     assert.ok(meterFor(6000, 10000).includes(`${YELLOW}60% ctx`));

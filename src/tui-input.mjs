@@ -50,6 +50,7 @@ const MOD_OTHER = MOD_SUPER | 16 | 32; // super, hyper, meta: no legacy equivale
 // What Cmd+Backspace and Ctrl+Backspace become (specs/tui-line-editing.yaml):
 // Ctrl+U, delete to line start; Ctrl+W, delete word back.
 const CTRL_U = '\x15';
+const BACK_TAB = `${ESC}[Z`;
 const CTRL_W = '\x17';
 
 /**
@@ -86,7 +87,8 @@ export function cleanPaste(text) {
 /**
  * Legacy bytes for a modified key reported as (codepoint, modifiers), or ''
  * to drop it. Shift/Alt+Enter become NEWLINE_KEY; Cmd/Ctrl+Backspace become
- * Ctrl+U/Ctrl+W.
+ * Ctrl+U/Ctrl+W; Shift+Tab becomes CSI Z, the legacy back-tab readline
+ * decodes (specs/tui-plan-mode.yaml).
  * @param {number} code
  * @param {number} reported - The modifier field (1 + bitmask), 1 when absent
  * @returns {string}
@@ -101,6 +103,9 @@ export function legacyKey(code, reported) {
   }
   if (code === 13) {
     return enterKey(mods);
+  }
+  if (code === 9 && mods & MOD_SHIFT) {
+    return BACK_TAB;
   }
   if (code === 27 || code === 9) {
     return withAlt(String.fromCharCode(code), mods);

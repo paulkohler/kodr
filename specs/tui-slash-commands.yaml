@@ -72,7 +72,7 @@ outputs:
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
       (abort the in-flight run), compact, undo, resume-list, resume, copy,
-      diff, doctor, or mouse.
+      plan, diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -124,6 +124,10 @@ constraints:
   - >
     "/undo: put back the files the last turn changed (specs/tui-undo.yaml),
     after listing them and asking. Effect undo. Rejected while busy."
+  - >
+    "/plan: toggle plan mode, as Shift+Tab does (specs/tui-plan-mode.yaml).
+    Effect plan; the shell toggles it and says which mode is on. Allowed
+    mid-run, applying from the next prompt."
   - >
     "/stop (/cancel): abort the in-flight run, or a running `!` command, via
     the AbortSignal path (specs/cancel.yaml) without leaving the TUI. Effect cancel-run while
@@ -253,6 +257,7 @@ tests:
     - /history prints a compact conversation view (omitting system) or notes when empty
     - /diff and /doctor defer to the shell via their effect
     - /copy hands the last answer or a code block to the shell, even mid-run, and notes when there is nothing
+    - /plan returns the plan effect
     - /compact returns effect=compact when idle
     - /quit returns effect=quit
     - matchCommands returns every primary name for a bare slash

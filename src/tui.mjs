@@ -59,6 +59,7 @@ import {
   pastesIn,
   placeholderBefore,
 } from './tui-paste.mjs';
+import { planNote, planOffNote } from './tui-plan.mjs';
 import { renderFrame, scrollOutput } from './tui-render.mjs';
 import { createTuiReporter } from './tui-reporter.mjs';
 import {
@@ -201,6 +202,9 @@ export function runTui(firstPrompt, options) {
   // What /undo would put back: the last turn's snapshot and changed files,
   // or why there is nothing (specs/tui-undo.yaml).
   let undoable = { turn: null, reason: 'no turn has changed any files yet' };
+  // Whether the model was last told plan mode is on, so leaving it tells
+  // the model it can write again (specs/tui-plan-mode.yaml).
+  let toldPlanMode = false;
   // The last /resume listing, which /resume <n> picks from
   // (specs/tui-resume.yaml).
   /** @type {import('./tui-resume.mjs').Conversation[]} */
@@ -307,13 +311,22 @@ export function runTui(firstPrompt, options) {
   // A run_command approval; a command answered `a` earlier runs without
   // asking (specs/tui-always-allow.yaml).
   function confirm(call) {
-    const command = (call.args?.command || JSON.stringify(call.args)).trim();
+    const command = callCommand(call);
     if (session.allowedCommands.has(command)) {
       pushLine(state, '\x1b[2m↳ allowed (always this session)\x1b[0m');
       requestRender();
       return Promise.resolve({ approved: true });
     }
     return ask(command, 'command');
+  }
+
+  // A plan turn's approval: every command asks (specs/tui-plan-mode.yaml).
+  function confirmEvery(call) {
+    return ask(callCommand(call), 'command');
+  }
+
+  function callCommand(call) {
+    return (call.args?.command || JSON.stringify(call.args)).trim();
   }
 
   // A y/n question in the approval prompt; resolves { approved }.
@@ -328,15 +341,20 @@ export function runTui(firstPrompt, options) {
     });
   }
 
-  function buildRunOptions() {
+  function buildRunOptions(planTurn) {
+    let confirmCall = confirm;
+    if (planTurn) {
+      confirmCall = confirmEvery;
+    }
     return {
       ...options,
       model: session.model,
       testCommand: session.testCommand,
       reasoning: session.reasoning,
       reporter,
-      confirm,
+      confirm: confirmCall,
       approveCommands: session.approveCommands,
+      readOnly: planTurn,
       priorMessages: lastMessages,
       quiet: false,
       signal: currentAbort.signal,
@@ -415,8 +433,8 @@ export function runTui(firstPrompt, options) {
 
   // The prompt as run() receives it: collapsed pastes put back, the mention
   // note, then any held notes and `!` commands, which this prompt takes (not
-  // /compact, which isn't a prompt).
-  function promptToSend(prompt) {
+  // /compact, which isn't a prompt), and the plan-mode note last.
+  function promptToSend(prompt, planTurn) {
     const full = expandPastes(prompt, pastes);
     let sent = full + mentionNote(full, state.mentions);
     if (prompt !== '/compact') {
@@ -424,8 +442,33 @@ export function runTui(firstPrompt, options) {
       sent += shellNote(heldCommands, options.shellContextMaxChars);
       heldNotes = [];
       heldCommands = [];
+      toldPlanMode = planTurn;
+    }
+    if (planTurn) {
+      sent += planNote();
     }
     return sent;
+  }
+
+  // Shift+Tab and /plan (specs/tui-plan-mode.yaml). Leaving after a plan
+  // turn holds a note that the model may write again; coming back before
+  // the next prompt drops it.
+  function togglePlan() {
+    state.planMode = !state.planMode;
+    heldNotes = heldNotes.filter((note) => note !== planOffNote());
+    if (!state.planMode && toldPlanMode) {
+      heldNotes.push(planOffNote());
+    }
+    let message = 'plan mode off: prompts can change files again';
+    if (state.planMode) {
+      message =
+        'plan mode on: the model reads and plans; file changes are refused and every command asks · shift+tab to leave';
+    }
+    if (busy) {
+      message += ' (from the next prompt)';
+    }
+    pushLine(state, formatNotice(message));
+    requestRender();
   }
 
   function startRun(prompt) {
@@ -438,6 +481,8 @@ export function runTui(firstPrompt, options) {
         session.lastPrompt = prompt;
       }
       requestRender();
+      // A turn keeps the mode it started in (specs/tui-plan-mode.yaml).
+      const planTurn = isTask && state.planMode;
       let snapshot = null;
       if (isTask) {
         snapshot = await snapshotTurn(options.cwd || '.', summaryOptions());
@@ -448,7 +493,10 @@ export function runTui(firstPrompt, options) {
         // The model is told which known paths the prompt @mentions and what
         // `!` commands ran; the echo, history, queue, and /retry keep the
         // text as typed.
-        const result = await run(promptToSend(prompt), buildRunOptions());
+        const result = await run(
+          promptToSend(prompt, planTurn),
+          buildRunOptions(planTurn),
+        );
         lastMessages = result.messages;
         session.messages = result.messages || [];
         filesChanged = result.filesChanged || [];
@@ -463,7 +511,7 @@ export function runTui(firstPrompt, options) {
         pushLine(state, formatNotice(`run failed: ${err.message}`));
       }
       if (isTask) {
-        await showTurnChanges(snapshot, filesChanged);
+        await showTurnChanges(snapshot, filesChanged, planTurn);
       }
       return failed;
     }, prompt);
@@ -475,11 +523,13 @@ export function runTui(firstPrompt, options) {
 
   // The files the turn changed (specs/tui-turn-changes.yaml), also after a
   // failed or stopped turn; skipped once the TUI has quit. They are also
-  // what /undo puts back.
-  async function showTurnChanges(snapshot, filesChanged) {
+  // what /undo puts back -- except after a plan turn that changed nothing,
+  // which leaves the turn before as the target (specs/tui-plan-mode.yaml).
+  async function showTurnChanges(snapshot, filesChanged, planTurn) {
     if (cleaned) {
       return;
     }
+    const before = undoable;
     undoable = { turn: null, reason: 'the last turn changed no files' };
     try {
       const changes = await turnChanges(
@@ -489,6 +539,9 @@ export function runTui(firstPrompt, options) {
         summaryOptions(),
       );
       rememberUndoable(snapshot, changes);
+      if (planTurn && changes.length === 0) {
+        undoable = before;
+      }
       const line = formatTurnChanges(changes, options.turnSummaryMaxFiles);
       if (line && !cleaned) {
         pushLine(state, line);
@@ -917,6 +970,8 @@ export function runTui(firstPrompt, options) {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
       startRun(outcome.prompt);
+    } else if (outcome.effect === 'plan') {
+      togglePlan();
     } else if (outcome.effect === 'copy') {
       copyText(outcome.copy);
     } else if (outcome.effect === 'diff') {
@@ -1121,7 +1176,9 @@ export function runTui(firstPrompt, options) {
   }
 
   function handleEditKey(str, key) {
-    if (key.name === 'tab') {
+    if (key.name === 'tab' && key.shift) {
+      togglePlan();
+    } else if (key.name === 'tab') {
       completeInput();
     } else if (isWordDeleteKey(key)) {
       deleteWordBack(state);

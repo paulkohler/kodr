@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { mentionNote } from '../src/mentions.mjs';
+import { planNote, planOffNote } from '../src/tui-plan.mjs';
 import {
   conversationLines,
   conversationListLine,
   listConversations,
+  typedPrompt,
 } from '../src/tui-resume.mjs';
 import { shellNote } from '../src/tui-shell.mjs';
 import { undoNote } from '../src/turn-undo.mjs';
@@ -81,6 +83,14 @@ describe('tui resume', () => {
     assert.match(plain(lines[5].details.join('\n')), /│ line two/);
     assert.equal(text.at(-1), 'All green.');
     assert.ok(lines.at(-1).line.includes('\x1b[1m'), 'rendered as Markdown');
+  });
+
+  it('typedPrompt leaves the plan-mode notes off', () => {
+    assert.equal(
+      typedPrompt(`how should we split it?${planNote()}`),
+      'how should we split it?',
+    );
+    assert.equal(typedPrompt(`go ahead${planOffNote()}`), 'go ahead');
   });
 
   it('conversationLines draws only the newest messages past the limit', () => {

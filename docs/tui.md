@@ -26,6 +26,16 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   the TUI, `/resume` lists the recent conversations in this workspace (time,
   message count, first and last prompt), and `/resume 2` switches to the
   second one: your next prompt continues it.
+- **Plan before you build (Shift+Tab).** **Shift+Tab** (or `/plan`) turns
+  on plan mode, shown as `PLAN` in the header. The model can read and search
+  the workspace but not change files: a `write_file` or `edit_file` is
+  refused, every command it wants to run asks you first (even ones you
+  always allow), and the verify command doesn't run. Each prompt asks for a
+  short numbered plan naming the files to change and how to check the
+  result. Push back on it over a few turns, then press **Shift+Tab** again
+  and tell it to go: the plan and everything it read stay in the
+  conversation. A turn keeps the mode it started in, and `/undo` after a
+  plan turn still undoes the build turn before it.
 - **Full tool output (Ctrl+O).** Tool calls show as one-line summaries
   (`-> ok exit 1`). **Ctrl+O** expands them in place: each call's command
   output, file contents, written content, or edit (`-` old / `+` new lines)
@@ -211,6 +221,7 @@ run is active.
 | `/clear`, `/new`        | Start a fresh conversation, dropping the prior history         |
 | `/retry`                | Re-run the last prompt fresh, discarding that turn's result    |
 | `/undo`                 | Put back the files the last turn changed, after asking          |
+| `/plan`                 | Toggle plan mode: read and plan, no file changes (Shift+Tab)   |
 | `/resume [n]`           | List recent conversations, or continue the nth one              |
 | `/stop`, `/cancel`      | Abort the in-flight run or `!` command without quitting       |
 | `/model [id]`           | Show the current model, or switch to another for the next turn |

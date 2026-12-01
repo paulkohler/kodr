@@ -191,6 +191,12 @@ describe('TUI paste and modified-key input', () => {
     assert.equal(legacyKey(127, 10), '\x15', 'Shift+Cmd+Backspace too');
   });
 
+  it('the key decoder turns a kitty or modifyOtherKeys Shift+Tab into CSI Z', () => {
+    const io = keyCapture();
+    io.decoder.write('\x1b[9;2u\x1b[27;2;9~\x1b[9u');
+    assert.equal(io.text(), '\x1b[Z\x1b[Z\t', 'plain Tab stays Tab');
+  });
+
   it('the key decoder reports a kitty or modifyOtherKeys Esc at once, and a lone legacy ESC on flush', () => {
     const text = [];
     let escapes = 0;
