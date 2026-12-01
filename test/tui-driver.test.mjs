@@ -1361,6 +1361,44 @@ describe('tui driver (in-process)', () => {
     }
   });
 
+  it('/copy in the running TUI writes the last answer as OSC 52 and pipes it to the clipboard command', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-copy-'));
+    try {
+      const io = makeIo();
+      const answer = 'Run:\n\n```sh\nnpm test\n```';
+      const done = runTui('', {
+        ...baseOptions,
+        cwd,
+        priorMessages: [
+          { role: 'user', content: 'how do I test?' },
+          { role: 'assistant', content: answer },
+        ],
+        clipboardCommand: 'cat > clip.txt',
+        stdin: io.stdin,
+        stdout: io.stdout,
+      });
+      await waitFor(() => io.frame().includes('earlier conversation above'));
+      const osc52 = (text) =>
+        `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
+      io.stdin.write('/copy\r');
+      await waitFor(() => io.text().includes('copied the last answer'));
+      assert.ok(io.raw().includes(osc52(answer)));
+      assert.equal(readFileSync(join(cwd, 'clip.txt'), 'utf8'), answer);
+      assert.match(io.text(), /cat > clip\.txt \+ OSC 52/);
+      assert.match(io.text(), /the last answer has 1 code block/);
+      io.stdin.write('/copy 1\r');
+      await waitFor(() => io.text().includes('copied code block 1'));
+      assert.ok(io.raw().includes(osc52('npm test')));
+      assert.equal(readFileSync(join(cwd, 'clip.txt'), 'utf8'), 'npm test');
+      io.stdin.write('/copy 2\r');
+      await waitFor(() => io.text().includes('usage: /copy'));
+      io.stdin.write('/exit\r');
+      await done;
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("Ctrl+O in the running TUI shows a tool call's full output under its line, and again hides it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-tool-output-'));
     const model = await startStubModel(

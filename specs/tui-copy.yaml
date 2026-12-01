@@ -1,0 +1,77 @@
+name: tui-copy
+status: implemented
+
+description: >
+  /copy puts the model's last answer on the clipboard, and `/copy 2` just
+  its second code block. Selecting text out of the TUI is awkward: with
+  mouse capture on a drag needs the terminal's bypass key, and either way
+  the selection picks up the rendered Markdown, the wrapping, and the
+  `│` gutters instead of the text the model wrote -- so a command it
+  suggested or a snippet it wrote had to be retyped or cleaned up.
+
+inputs:
+  clipboardCommand:
+    type: string
+    required: false
+    description: >
+      Shell command the text is piped to, besides the terminal's own
+      clipboard (OSC 52); '' turns it off. options.clipboardCommand;
+      default pbcopy on macOS, wl-copy under Wayland, `xclip -selection
+      clipboard` under X11, and none otherwise.
+  clipboardTimeoutMs:
+    type: number
+    required: false
+    description: >
+      How long the clipboard command may take before it is killed and
+      reported as failed. options.clipboardTimeoutMs; default 2000.
+
+outputs:
+  copied:
+    type: string
+    description: >
+      The text sent to the clipboard: the answer's Markdown source, or a
+      code block's lines without its fences.
+
+constraints:
+  - >
+    The last answer is the text of the newest assistant message in the
+    conversation that has any, as the model wrote it (Markdown source, not
+    the rendered scrollback; no reasoning). While a turn runs, that is the
+    previous turn's answer, since the conversation updates when a turn
+    ends. With none (a new or /clear'ed conversation), /copy says there is
+    nothing to copy.
+  - >
+    `/copy <n>` copies the nth fenced code block (``` or ~~~, counted from
+    the top of the answer) without its fence lines; an unclosed fence runs
+    to the end of the answer. A number past the blocks, or any other
+    argument, prints the usage with how many blocks the answer has. A plain
+    /copy of an answer that has code blocks says how many, so `/copy n` is
+    discoverable.
+  - >
+    The text always goes out as OSC 52 (`ESC ] 52 ; c ; <base64> BEL`),
+    which sets the clipboard of the terminal the TUI is drawn in -- through
+    SSH too, where a local command would set the remote machine's clipboard.
+    Not every terminal honours it (iTerm2 asks for permission once, tmux
+    needs `set-clipboard on`), and it can't be confirmed, so the text is
+    also piped to clipboardCommand when there is one. The notice names the
+    commands that took it: `copied the last answer (1234 characters) ·
+    pbcopy + OSC 52`, or the command's failure next to OSC 52.
+  - >
+    /copy works while a turn is running and at any time; it changes
+    nothing in the conversation.
+
+tests:
+  unit:
+    - lastAnswer is the newest assistant text, skipping tool-call-only messages and image parts
+    - codeBlocks finds ``` and ~~~ blocks, keeps their lines without fences, and runs an unclosed one to the end
+    - copyChoice picks the answer or the nth block and explains a bad number or an empty conversation
+    - copySequence base64-encodes UTF-8 text into OSC 52
+    - defaultClipboardCommand picks pbcopy, wl-copy, xclip, or none
+    - pipeToCommand passes the text to the command, and reports a failing or slow command
+    - /copy in the running TUI writes the last answer as OSC 52 and pipes it to the clipboard command
+
+deliverables:
+  - src/tui-copy.mjs (answer, code blocks, OSC 52, clipboard command)
+  - /copy in src/tui-commands.mjs, the copy effect in src/tui.mjs
+  - test/tui-copy.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

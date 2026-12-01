@@ -78,6 +78,7 @@ describe('matchCommands', () => {
       'clear',
       'context',
       'cost',
+      'copy',
     ]);
     assert.deepEqual(matchCommands('/comp'), ['compact']);
   });
@@ -340,6 +341,7 @@ describe('dispatchCommand', () => {
       effect: 'resume',
       prompt: undefined,
       number: 2,
+      copy: undefined,
     });
     assert.equal(
       dispatchCommand('/resume two', state, makeSession()).effect,
@@ -464,6 +466,28 @@ describe('dispatchCommand', () => {
     assert.match(text, /user: add a flag/);
     assert.match(text, /assistant: done/);
     assert.ok(!text.includes('you are kodr'), 'system message is omitted');
+  });
+
+  it('/copy hands the last answer or a code block to the shell, even mid-run, and notes when there is nothing', () => {
+    const session = makeSession({
+      messages: [{ role: 'assistant', content: 'see:\n```\nls\n```' }],
+    });
+    const state = createTuiState();
+    setRunning(state, true);
+    const outcome = dispatchCommand('/copy', state, session);
+    assert.equal(outcome.effect, 'copy');
+    assert.deepEqual(outcome.copy, {
+      text: 'see:\n```\nls\n```',
+      label: 'the last answer',
+      blocks: 1,
+    });
+    assert.equal(dispatchCommand('/copy 1', state, session).copy?.text, 'ls');
+    assert.equal(dispatchCommand('/copy 2', state, session).effect, 'none');
+    assert.match(plain(state).join('\n'), /usage: \/copy/);
+
+    const empty = createTuiState();
+    assert.equal(dispatchCommand('/copy', empty, makeSession()).effect, 'none');
+    assert.match(plain(empty).join('\n'), /nothing to copy yet/);
   });
 
   it('/diff and /doctor defer to the shell via an effect', () => {

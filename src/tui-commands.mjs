@@ -13,6 +13,7 @@
  */
 
 import { formatNotice } from './format.mjs';
+import { copyChoice } from './tui-copy.mjs';
 import {
   pushLine,
   pushLineWithDetails,
@@ -66,9 +67,10 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | copy | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  * @property {number} [number] - The listed conversation, for effect resume
+ * @property {{ text: string, label: string, blocks: number }} [copy] - What to copy, for effect copy
  */
 
 /**
@@ -119,6 +121,11 @@ export const COMMANDS = [
     names: ['diff'],
     summary: 'show the git diff of this session',
     run: cmdDiff,
+  },
+  {
+    names: ['copy'],
+    summary: 'copy the last answer, or its nth code block (/copy <n>)',
+    run: cmdCopy,
   },
   {
     names: ['history', 'messages'],
@@ -281,6 +288,7 @@ export function dispatchCommand(input, state, session) {
     effect: result.effect || 'none',
     prompt: result.prompt,
     number: result.number,
+    copy: result.copy,
   };
 }
 
@@ -514,6 +522,16 @@ function cmdNotify(state, _arg, session) {
     note(state, 'notifications off');
   }
   return { effect: 'none' };
+}
+
+// specs/tui-copy.yaml: the shell sends the text to the clipboard.
+function cmdCopy(state, arg, session) {
+  const choice = copyChoice(session.messages || [], arg);
+  if ('error' in choice) {
+    note(state, choice.error);
+    return { effect: 'none' };
+  }
+  return { effect: 'copy', copy: choice };
 }
 
 function cmdDoctor() {

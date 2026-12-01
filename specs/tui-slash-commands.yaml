@@ -17,7 +17,8 @@ description: >
   is a pure function of (input, state, session): it echoes the command line,
   mutates the render state (scrollback) and a small `session` config bag, and
   returns an { handled, effect, prompt } outcome. The imperative shell performs
-  the effect (quit / clear / start-run / cancel-run / compact / diff / doctor);
+  the effect (quit / clear / start-run / cancel-run / compact / copy / diff /
+  doctor);
   the async ones (diff, doctor) shell out there, keeping the dispatcher free of
   I/O so the whole set unit-tests without a terminal, mirroring the
   tui-state / tui-render split.
@@ -70,7 +71,8 @@ outputs:
     description: >
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
-      (abort the in-flight run), compact, diff, doctor, or mouse.
+      (abort the in-flight run), compact, undo, resume-list, resume, copy,
+      diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -148,6 +150,10 @@ constraints:
   - >
     "/history (/messages): print a compact view of the conversation so far
     (role and truncated content), omitting the system message. Effect none."
+  - >
+    "/copy [n]: copy the last answer, or its nth code block, to the
+    clipboard (specs/tui-copy.yaml). Effect copy, carrying the text; the
+    shell writes it. Allowed mid-run."
   - >
     "/test [command]: with no argument, print the current verify command; with
     one, set it for subsequent turns. Rejected while busy."
@@ -246,6 +252,7 @@ tests:
     - /test with no argument prints the command; with one sets it (when idle)
     - /history prints a compact conversation view (omitting system) or notes when empty
     - /diff and /doctor defer to the shell via their effect
+    - /copy hands the last answer or a code block to the shell, even mid-run, and notes when there is nothing
     - /compact returns effect=compact when idle
     - /quit returns effect=quit
     - matchCommands returns every primary name for a bare slash

@@ -91,6 +91,13 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   it removes it whole. The model gets the full text when you send. The
   scrollback echo keeps the placeholder too, and Ctrl+O shows the pasted
   lines under it (`pasteCollapseLines`, `pasteCollapseChars`).
+- **`/copy` the answer.** `/copy` puts the model's last answer on the
+  clipboard as the Markdown it wrote — no wrapping, gutters, or colors —
+  and `/copy 2` just its second code block, without the fences. It uses the
+  terminal's own clipboard (OSC 52, which also works over SSH; iTerm2 asks
+  once, tmux needs `set -g set-clipboard on`) and also pipes the text to
+  `pbcopy`, `wl-copy`, or `xclip` where there is one (`clipboardCommand`,
+  `''` to turn it off; `clipboardTimeoutMs`).
 - **Deleting words and lines.** **Option+Delete** (or **Ctrl+W**, or
   Ctrl+Backspace) deletes the word before the cursor; `src/app.mjs` goes
   `mjs`, then `.`, then `app`. **Cmd+Delete** (or **Ctrl+U**) deletes from the
@@ -212,6 +219,7 @@ run is active.
 | `/cost`                 | Show accumulated cost (OpenRouter; `$0` locally)               |
 | `/diff`                 | Show the `git diff` of everything changed this session         |
 | `/history`, `/messages` | Show the conversation so far                                   |
+| `/copy [n]`             | Copy the last answer, or its nth code block, to the clipboard  |
 | `/test [command]`       | Show or set the verification command for the next turn         |
 | `/approve [list\|clear]` | Toggle per-command approval; list or clear always-allowed commands |
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |

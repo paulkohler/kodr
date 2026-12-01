@@ -24,6 +24,12 @@ import {
   echoPrompt,
 } from './tui-commands.mjs';
 import {
+  blockCount,
+  copySequence,
+  defaultClipboardCommand,
+  pipeToCommand,
+} from './tui-copy.mjs';
+import {
   cancelHistorySearch,
   searchBackspace,
   searchOlder,
@@ -139,6 +145,8 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   resumeMaxListed?: number,
  *   pasteCollapseLines?: number,
  *   pasteCollapseChars?: number,
+ *   clipboardCommand?: string,
+ *   clipboardTimeoutMs?: number,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -909,6 +917,8 @@ export function runTui(firstPrompt, options) {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
       startRun(outcome.prompt);
+    } else if (outcome.effect === 'copy') {
+      copyText(outcome.copy);
     } else if (outcome.effect === 'diff') {
       showDiff();
     } else if (outcome.effect === 'doctor') {
@@ -916,6 +926,37 @@ export function runTui(firstPrompt, options) {
     } else if (outcome.effect === 'mouse') {
       stdout.write(mouseMode());
     }
+  }
+
+  // OSC 52 always, the local command when there is one (specs/tui-copy.yaml).
+  async function copyText(copy) {
+    stdout.write(copySequence(copy.text));
+    let how = 'OSC 52';
+    const command = clipboardCommand();
+    if (command) {
+      const piped = await pipeToCommand(command, copy.text, {
+        cwd: options.cwd || '.',
+        timeoutMs: options.clipboardTimeoutMs,
+      });
+      if ('error' in piped) {
+        how = `OSC 52 (${command} ${piped.error})`;
+      } else {
+        how = `${command} + OSC 52`;
+      }
+    }
+    let message = `copied ${copy.label} (${copy.text.length} characters) · ${how}`;
+    if (copy.blocks > 0) {
+      message += ` · ${blockCount(copy.blocks)}: /copy <n>`;
+    }
+    pushLine(state, formatNotice(message));
+    requestRender();
+  }
+
+  function clipboardCommand() {
+    if (typeof options.clipboardCommand === 'string') {
+      return options.clipboardCommand.trim();
+    }
+    return defaultClipboardCommand(process.platform, process.env);
   }
 
   // Earlier messages drawn the way they looked live (specs/tui-resume.yaml).
