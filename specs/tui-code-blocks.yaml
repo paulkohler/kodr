@@ -1,0 +1,70 @@
+name: tui-code-blocks
+status: implemented
+
+description: >
+  Fence-aware code block rendering in the TUI. Previously `renderMarkdown`
+  processed every line independently with no fenced-block state, so `#`
+  comments inside Python, shell, or YAML blocks became bold headings, `-` and
+  `*` lines turned into bullets, and inline backticks or underscores were
+  rewritten as emphasis. Now assistant Markdown tracks fenced blocks across
+  lines using the same CommonMark rules as `/copy <n>` (specs/tui-copy.yaml),
+  keeps fenced lines verbatim inside a dim gutter, and labels each block
+  with its language and 1-based `/copy` number.
+
+inputs:
+  lines:
+    type: array
+    description: Assistant text split into logical lines (streamed or flushed)
+
+outputs:
+  rendered:
+    type: array
+    description: ANSI-formatted logical lines, 1-to-1 with input lines
+
+constraints:
+  - >
+    Assistant Markdown tracks fenced code blocks across lines using the same
+    fence rules as `/copy <n>` (`src/tui-markdown.mjs`, shared with
+    `src/tui-copy.mjs`): 0 to 3 leading spaces followed by 3+ backticks or 3+
+    tildes, closed only by a matching fence character of at least the opening
+    length with only trailing whitespace.
+  - >
+    An opening fence renders as `  ┌─ <lang> · #<n>` when a language tag is
+    present (first whitespace-delimited token of the info string), or
+    `  ┌─ #<n>` when absent, numbered 1-based per assistant message to match
+    `/copy <n>`.
+  - >
+    Lines inside an open fence are unindented by the opening fence's leading
+    space count and rendered verbatim as `  │ <code>` with no Markdown
+    transformations (`#` headings, `-`/`*` bullets, emphasis, or inline code).
+  - >
+    A closing fence renders as `  └─`, and normal Markdown rendering resumes on
+    subsequent lines.
+  - >
+    Rendered output stays strictly 1-to-1 with raw lines, and both live
+    streaming (`src/tui-render.mjs`) and stream flushing
+    (`src/tui-reporter.mjs`) run `createMarkdownRenderer()` per flush/stream
+    so flushing never shifts `scrollAnchor`.
+  - >
+    Resumed conversations (`src/tui-resume.mjs`) also render each assistant
+    message with `createMarkdownRenderer()`.
+  - >
+    `renderMarkdown(line)` remains exported for single-line prose rendering.
+
+tests:
+  unit:
+    - createMarkdownRenderer renders fenced code blocks verbatim without applying heading, bullet, or inline Markdown rules
+    - createMarkdownRenderer numbers blocks sequentially with optional language tags and closes with a footer line
+    - createMarkdownRenderer handles tilde fences, indented fences, nested fences, and unclosed streaming fences identically to codeBlocks
+    - createMarkdownRenderer resumes normal Markdown rendering after a closing fence
+    - createTuiReporter flushes streamed fenced code blocks with the gutter, block number, and verbatim lines
+    - conversationLines renders fenced code blocks in resumed assistant messages verbatim with block numbers
+    - scrollAnchor stays stable across flushStream and width resize for streamed fenced code blocks
+  integration:
+    - TUI driver renders streamed fenced code blocks with language/block numbers and verbatim comments/bullets
+
+deliverables:
+  - src/tui-markdown.mjs (shared fence parser, renderMarkdown, createMarkdownRenderer)
+  - shared fence helpers in src/tui-copy.mjs; wiring in src/tui-render.mjs, src/tui-reporter.mjs, src/tui-resume.mjs
+  - test/tui-markdown.test.mjs, test/tui-reporter.test.mjs, test/tui-resume.test.mjs, test/tui-scroll.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

@@ -6,9 +6,13 @@
 
 import { spawn } from 'node:child_process';
 
-export const DEFAULT_CLIPBOARD_TIMEOUT_MS = 2000;
+import {
+  isClosingFence,
+  parseFence,
+  unindentFenceLine,
+} from './tui-markdown.mjs';
 
-const FENCE = /^( {0,3})(`{3,}|~{3,})/;
+export const DEFAULT_CLIPBOARD_TIMEOUT_MS = 2000;
 
 /**
  * The clipboard command for this machine, or '' for none.
@@ -78,42 +82,25 @@ export function codeBlocks(text) {
   let open = null;
   let lines = [];
   for (const line of text.split('\n')) {
-    const fence = FENCE.exec(line);
+    const fence = parseFence(line);
     if (!open) {
       if (fence) {
-        open = { indent: fence[1].length, marker: fence[2] };
+        open = { indent: fence.indent, marker: fence.marker };
         lines = [];
       }
       continue;
     }
-    if (closes(line, open.marker)) {
+    if (isClosingFence(line, open.marker)) {
       blocks.push(lines.join('\n'));
       open = null;
       continue;
     }
-    lines.push(unindent(line, open.indent));
+    lines.push(unindentFenceLine(line, open.indent));
   }
   if (open) {
     blocks.push(lines.join('\n'));
   }
   return blocks;
-}
-
-function closes(line, marker) {
-  const fence = FENCE.exec(line);
-  if (!fence || fence[2][0] !== marker[0] || fence[2].length < marker.length) {
-    return false;
-  }
-  return line.slice(fence[0].length).trim() === '';
-}
-
-// A fence indented n spaces takes up to n spaces off each line (CommonMark).
-function unindent(line, indent) {
-  let cut = 0;
-  while (cut < indent && line[cut] === ' ') {
-    cut += 1;
-  }
-  return line.slice(cut);
 }
 
 /**

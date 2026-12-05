@@ -85,7 +85,8 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   _queued_ (a single slot, shown in the header); it starts automatically when
   the current turn finishes.
 - **Markdown rendering.** Assistant text is rendered inline — bold, italic,
-  `code`, bullets, and headings.
+  `code`, bullets, and headings — and fenced code blocks stay verbatim inside a
+  numbered frame (`┌─ js · #1` … `└─`) that matches `/copy <n>`.
 - **Scrollable output.** Use the mouse wheel, **↑ / ↓**, or **Page Up / Page
   Down** to browse earlier output. **Ctrl+Home** jumps to the beginning; **Ctrl+End**
   returns to live output. Reaching the bottom also resumes following. New

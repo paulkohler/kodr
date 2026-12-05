@@ -85,6 +85,19 @@ describe('tui resume', () => {
     assert.ok(lines.at(-1).line.includes('\x1b[1m'), 'rendered as Markdown');
   });
 
+  it('conversationLines renders fenced code blocks in resumed assistant messages verbatim with block numbers', () => {
+    const lines = conversationLines([
+      {
+        role: 'assistant',
+        content: 'Here:\n```py\n# keep hash\n- keep dash\n```',
+      },
+    ]);
+    assert.deepEqual(
+      lines.map((entry) => plain(entry.line)),
+      ['Here:', '  ┌─ py · #1', '  │ # keep hash', '  │ - keep dash', '  └─'],
+    );
+  });
+
   it('typedPrompt leaves the plan-mode notes off', () => {
     assert.equal(
       typedPrompt(`how should we split it?${planNote()}`),

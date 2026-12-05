@@ -67,6 +67,21 @@ describe('createTuiReporter', () => {
     assert.ok(!state.scrollback[0].includes('**'), 'markers consumed');
   });
 
+  it('flushes streamed fenced code blocks with gutter, block number, and verbatim lines', () => {
+    const state = createTuiState();
+    const reporter = createTuiReporter(state, () => {});
+    reporter.token('```py\n# comment\n- item\n```');
+    reporter.turnEnd({ completed: true });
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI SGR escapes
+    const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+    assert.deepEqual(state.scrollback.map(strip), [
+      '  ┌─ py · #1',
+      '  │ # comment',
+      '  │ - item',
+      '  └─',
+    ]);
+  });
+
   it('shows an identical notice only once per session', () => {
     const state = createTuiState();
     const reporter = createTuiReporter(state, () => {});

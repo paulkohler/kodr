@@ -139,13 +139,15 @@ constraints:
     the next discrete event (tool call/result, notice, verification, heal,
     summary, phase), so text emitted before a tool call is ordered above it.
   - >
-    As assistant text flushes into scrollback it is rendered from simple inline
-    Markdown to ANSI: **bold**, *italic* / _italic_, `code`, `-`/`*` bullets,
-    and `#` headings. Chrome lines (tool calls, notices, summaries) are already
-    ANSI and are not Markdown-processed. Rendering is line-scoped and
-    best-effort -- snake_case identifiers and prose stars are left untouched.
-    Live streamed lines use the same transformation before wrapping so a flush
-    does not shift the reading anchor by removing Markdown markers.
+    As assistant text flushes into scrollback it is rendered from Markdown to
+    ANSI: **bold**, *italic* / _italic_, `code`, `-`/`*` bullets, `#`
+    headings, and fence-aware code blocks numbered `#1`, `#2` to match `/copy`
+    (specs/tui-code-blocks.yaml). Chrome lines (tool calls, notices,
+    summaries) are already ANSI and are not Markdown-processed. Inline
+    rendering is best-effort -- snake_case identifiers and prose stars are
+    left untouched, and fenced code lines are kept verbatim. Live streamed
+    lines use the same transformation before wrapping so a flush does not
+    shift the reading anchor by removing Markdown markers.
   - >
     Identical notices are shown once per session; a note repeated on a later
     turn (e.g. the context-window notice emitted at the start of every run) is

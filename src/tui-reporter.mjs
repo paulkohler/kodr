@@ -13,7 +13,7 @@ import {
   formatToolResult,
   formatVerification,
 } from './format.mjs';
-import { renderMarkdown } from './tui-render.mjs';
+import { createMarkdownRenderer } from './tui-markdown.mjs';
 import {
   addToken,
   applyUsage,
@@ -40,7 +40,7 @@ export function createTuiReporter(state, requestRender, options = {}) {
   // line it preceded (e.g. an assistant preamble emitted alongside a
   // tool_call). Assistant text is rendered from Markdown to ANSI as it flushes;
   // flush is a no-op when nothing is buffered.
-  const flush = () => flushStream(state, renderMarkdown);
+  const flush = () => flushStream(state, createMarkdownRenderer());
   let lastArgs = null;
   const line = (text) => {
     flush();

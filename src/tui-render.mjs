@@ -11,19 +11,22 @@
 import { COMPACTION_THRESHOLD } from './compact.mjs';
 import { activeMention, matchMentions } from './mentions.mjs';
 import { matchCommands } from './tui-commands.mjs';
+import {
+  createMarkdownRenderer,
+  renderMarkdown,
+  renderMarkdownLines,
+} from './tui-markdown.mjs';
 import { viewLines } from './tui-state.mjs';
+
+export { createMarkdownRenderer, renderMarkdown, renderMarkdownLines };
 
 const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
 const BOLD = '\x1b[1m';
-const NOBOLD = '\x1b[22m';
-const ITALIC = '\x1b[3m';
-const NOITALIC = '\x1b[23m';
 const REVERSE = '\x1b[7m';
 const RED = '\x1b[31m';
 const YELLOW = '\x1b[33m';
 const CYAN = '\x1b[36m';
-const DEFAULT_FG = '\x1b[39m';
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI SGR (color) escapes requires the ESC control char
 const ANSI = /\x1b\[[0-9;]*m/;
@@ -96,40 +99,6 @@ export function truncateAnsi(str, width) {
     i += 1;
   }
   return out + RESET;
-}
-
-/**
- * Render one line of simple inline Markdown to ANSI: **bold**, *italic* /
- * _italic_, `code`, `- `/`* ` bullets, and `#` headings. Applied to streamed
- * assistant text as it enters scrollback; chrome lines are already ANSI and
- * are not passed through here. Deliberately line-scoped and best-effort -- no
- * block parsing, no nesting beyond a single span.
- * @param {string} line
- * @returns {string}
- */
-export function renderMarkdown(line) {
-  const heading = /^\s*(#{1,6})\s+(.*)$/.exec(line);
-  if (heading) {
-    return `${BOLD}${inlineMarkdown(heading[2])}${NOBOLD}`;
-  }
-  const bullet = /^(\s*)[-*]\s+(.*)$/.exec(line);
-  if (bullet) {
-    return `${bullet[1]}${DIM}•${RESET} ${inlineMarkdown(bullet[2])}`;
-  }
-  return inlineMarkdown(line);
-}
-
-// Inline spans only. Code is substituted first so its contents aren't treated
-// as emphasis; bold (**) before italic (*) so a double star isn't read as two
-// empty italics. Italic requires non-space just inside the markers, and the
-// underscore form requires word boundaries, so prose stars and identifiers
-// like run_command are left alone.
-function inlineMarkdown(text) {
-  return text
-    .replace(/`([^`]+)`/g, `${CYAN}$1${DEFAULT_FG}`)
-    .replace(/\*\*([^*]+)\*\*/g, `${BOLD}$1${NOBOLD}`)
-    .replace(/\*(\S(?:[^*\n]*\S)?)\*/g, `${ITALIC}$1${NOITALIC}`)
-    .replace(/(^|\W)_(\S(?:[^_\n]*\S)?)_(?=\W|$)/g, `$1${ITALIC}$2${NOITALIC}`);
 }
 
 /**
@@ -271,9 +240,10 @@ function wrappedOutput(state, cols) {
   const offsets = cache.offsets.slice();
   const live = [];
   if (state.stream) {
+    const renderLine = createMarkdownRenderer();
     for (const line of state.stream.split('\n')) {
       offsets.push(cache.rows.length + live.length);
-      for (const row of wrapAnsi(renderMarkdown(line), cols)) {
+      for (const row of wrapAnsi(renderLine(line), cols)) {
         live.push(row);
       }
     }

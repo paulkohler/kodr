@@ -1996,6 +1996,55 @@ writeFileSync(process.argv[2], prev + ' expanded\\n');
     io.stdin.write('/quit\r');
     await done;
   });
+
+  it('renders streamed fenced code blocks with language/block numbers and verbatim comments/bullets', async (t) => {
+    const stub = await startStubModel(
+      () => {},
+      (res) => {
+        const content = [
+          'First:',
+          '```py',
+          '# comment',
+          '- item',
+          '```',
+          'Second:',
+          '```',
+          'plain',
+          '```',
+        ].join('\n');
+        res.end(
+          `data: ${JSON.stringify({ choices: [{ delta: { role: 'assistant', content } }] })}\n\ndata: [DONE]\n\n`,
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-fence-'));
+    const io = makeIo();
+    Object.assign(io.stdout, { rows: 24, columns: 80 });
+    const done = runTui('show blocks', {
+      provider: 'lmstudio',
+      baseUrl: stub.baseUrl,
+      cwd,
+      promptHistoryMax: 0,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    });
+    await waitFor(() => io.text().includes('┌─ #2'), 5000);
+    const frame = io.frame();
+    assert.ok(frame.includes('┌─ py · #1'));
+    assert.ok(frame.includes('│ # comment'));
+    assert.ok(frame.includes('│ - item'));
+    assert.ok(frame.includes('└─'));
+    assert.ok(frame.includes('┌─ #2'));
+    assert.ok(frame.includes('│ plain'));
+    io.stdin.write('/quit\r');
+    await done;
+  });
 });
 
 function git(cwd, ...args) {

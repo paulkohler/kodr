@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  createMarkdownRenderer,
   renderFrame,
   renderMarkdown,
   scrollbackView,
@@ -74,6 +75,23 @@ describe('TUI scrolling', () => {
     assert.equal(strip(scrollbackView(state, 10, 3).lines)[0], 'abcdefghij');
     assert.deepEqual(state.scrollAnchor, anchor);
     assert.equal(strip(scrollbackView(state, 8, 3).lines)[0], 'ijklmnop');
+  });
+
+  it('keeps scrollAnchor stable across flushStream and width resize for streamed fenced code blocks', () => {
+    const state = history(2);
+    addToken(state, '```py\n# abcdefghij\n- klmnop\n```');
+    scrollOutput(state, 10, 3, -3);
+    const anchor = { ...state.scrollAnchor };
+    const strip = (lines) =>
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: strip terminal styling for content assertions
+      lines.map((line) => line.replace(/\u001b\[[0-9;]*m/g, ''));
+    const before = strip(scrollbackView(state, 10, 3).lines);
+    flushStream(state, createMarkdownRenderer());
+    assert.deepEqual(strip(scrollbackView(state, 10, 3).lines), before);
+    assert.deepEqual(state.scrollAnchor, anchor);
+    assert.ok(
+      strip(scrollbackView(state, 20, 3).lines)[0].includes('┌─ py · #1'),
+    );
   });
 
   it('keeps prompt, approval, and quit hints visible while browsing', () => {

@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { isRunRecordFilename, sanitizePriorMessages } from './cli.mjs';
 import { formatToolCall, formatToolResult } from './format.mjs';
 import { PROMPT_ECHO } from './tui-commands.mjs';
+import { createMarkdownRenderer } from './tui-markdown.mjs';
 import { PLAN_NOTE_START, PLAN_OFF_NOTE_START } from './tui-plan.mjs';
-import { renderMarkdown } from './tui-render.mjs';
 import { toolDetailLines } from './tui-tool-output.mjs';
 
 export const DEFAULT_RESUME_MAX_MESSAGES = 200;
@@ -102,8 +102,9 @@ function assistantLines(message, calls) {
   const out = [];
   const text = contentText(message.content).trim();
   if (text) {
+    const renderLine = createMarkdownRenderer();
     for (const line of text.split('\n')) {
-      out.push({ line: renderMarkdown(line) });
+      out.push({ line: renderLine(line) });
     }
   }
   for (const call of message.tool_calls || []) {
