@@ -15,7 +15,7 @@ import { formatDoctorReport, formatNotice } from './format.mjs';
 import { resolveRunsDir, run } from './harness.mjs';
 import { completeMention, listMentionPaths, mentionNote } from './mentions.mjs';
 import { openPromptHistory, recordPrompt } from './prompt-history.mjs';
-import { resolveProviderName } from './provider.mjs';
+import { createProvider, resolveProviderName } from './provider.mjs';
 import { runShell } from './shell.mjs';
 import { discoverSkills } from './skills.mjs';
 import {
@@ -51,6 +51,12 @@ import {
   PASTE_OFF,
   PASTE_ON,
 } from './tui-input.mjs';
+import {
+  DEFAULT_MODEL_LIST_MAX,
+  DEFAULT_MODEL_LIST_TIMEOUT_MS,
+  fetchAvailableModels,
+  formatModelChoice,
+} from './tui-models.mjs';
 import { DEFAULT_NOTIFY_AFTER_MS, notifySequence } from './tui-notify.mjs';
 import {
   collapsePaste,
@@ -144,6 +150,8 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   resumeMaxMessages?: number,
  *   resumeMaxRecords?: number,
  *   resumeMaxListed?: number,
+ *   modelListMax?: number,
+ *   modelListTimeoutMs?: number,
  *   pasteCollapseLines?: number,
  *   pasteCollapseChars?: number,
  *   clipboardCommand?: string,
@@ -209,6 +217,10 @@ export function runTui(firstPrompt, options) {
   // (specs/tui-resume.yaml).
   /** @type {import('./tui-resume.mjs').Conversation[]} */
   let resumeChoices = [];
+  // The last /model listing, which /model <n> picks from
+  // (specs/tui-model-picker.yaml).
+  /** @type {import('./tui-models.mjs').NormalizedModel[]} */
+  let modelChoices = [];
   // Big pastes behind their input placeholders, for the session
   // (specs/tui-paste-collapse.yaml).
   const pastes = createPasteRegistry();
@@ -966,6 +978,10 @@ export function runTui(firstPrompt, options) {
       listResume();
     } else if (outcome.effect === 'resume') {
       resumeConversation(outcome.number);
+    } else if (outcome.effect === 'model-list') {
+      listModels(outcome.filter || '');
+    } else if (outcome.effect === 'model-pick') {
+      pickModel(outcome.number);
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
@@ -1079,6 +1095,76 @@ export function runTui(firstPrompt, options) {
       pushLine(state, formatNotice(`resumed ${localTime(record.timestamp)}`));
       drawConversation(record.messages);
     });
+  }
+
+  // /model and /model list [filter] (specs/tui-model-picker.yaml).
+  function listModels(filter) {
+    runJob(async () => {
+      let provider;
+      try {
+        provider = createProvider({
+          ...options,
+          reasoning: false,
+          timeout: options.modelListTimeoutMs ?? DEFAULT_MODEL_LIST_TIMEOUT_MS,
+        });
+      } catch (err) {
+        pushLine(state, formatNotice(`could not list models: ${err.message}`));
+        return;
+      }
+      const result = await fetchAvailableModels(provider, {
+        filter,
+        maxListed: options.modelListMax ?? DEFAULT_MODEL_LIST_MAX,
+      });
+      if ('error' in result) {
+        pushLine(state, formatNotice(`could not list models: ${result.error}`));
+        return;
+      }
+      showModelList(result.models, result.total, filter);
+    });
+  }
+
+  function showModelList(models, total, filter) {
+    if (models.length === 0) {
+      let message = `no models reported by ${session.provider}`;
+      if (filter) {
+        message = `no models matching "${filter}"`;
+      }
+      pushLine(state, formatNotice(message));
+      return;
+    }
+    modelChoices = models;
+    let current = session.model || '';
+    if (!current && state.model !== 'model') {
+      current = state.model;
+    }
+    pushLine(state, 'available models (/model <n> to switch):');
+    models.forEach((model, i) => {
+      pushLine(state, formatModelChoice(model, i + 1, current));
+    });
+    if (total > models.length) {
+      const hidden = total - models.length;
+      pushLine(
+        state,
+        `\x1b[2m  … ${hidden} more (/model list <filter> to narrow)\x1b[0m`,
+      );
+    }
+  }
+
+  // /model <n>: switch to the nth model from the latest listing.
+  function pickModel(number) {
+    const choice = modelChoices[number - 1];
+    if (!choice) {
+      pushLine(
+        state,
+        formatNotice(
+          `no model ${number} in the last listing (/model lists them)`,
+        ),
+      );
+      return;
+    }
+    session.model = choice.id;
+    state.model = choice.id;
+    pushLine(state, formatNotice(`model set to ${choice.id}`));
   }
 
   // Fire-and-forget from applyEffect, so both guard against a thrown error --

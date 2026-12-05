@@ -1730,6 +1730,159 @@ describe('tui driver (in-process)', () => {
       await rm(cwd, { recursive: true, force: true });
     }
   });
+
+  it('/model in the running TUI lists provider models with context info and /model <n> switches the header model', async (t) => {
+    const server = createServer((req, res) => {
+      if (req.url === '/api/v0/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: [
+              {
+                id: 'unloaded-first',
+                state: 'not-loaded',
+                max_context_length: 8192,
+              },
+              {
+                id: 'loaded-best',
+                state: 'loaded',
+                loaded_context_length: 32768,
+                max_context_length: 131072,
+              },
+              {
+                id: 'qwen-32b',
+                state: 'not-loaded',
+                max_context_length: 65536,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    const io = makeIo();
+    const done = runTui('', {
+      provider: 'lmstudio',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: 'loaded-best',
+      cwd: '.',
+      promptHistoryMax: 0,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await new Promise((resolve) => server.close(resolve));
+    });
+    await waitFor(() => io.frame().includes('loaded-best'));
+    io.stdin.write('/model\r');
+    await waitFor(() => io.text().includes('available models'));
+    const listed = io.text();
+    assert.match(
+      listed,
+      /1\. loaded-best\s+loaded · 32768 \/ 131072 ctx · \(current\)/,
+    );
+    assert.match(listed, /2\. unloaded-first\s+8192 ctx/);
+    assert.match(listed, /3\. qwen-32b\s+65536 ctx/);
+
+    io.stdin.write('/model 3\r');
+    await waitFor(() => io.text().includes('model set to qwen-32b'));
+    await waitFor(() => io.frame().includes('kodr qwen-32b'));
+
+    io.stdin.write('/model 9\r');
+    await waitFor(() => io.text().includes('no model 9 in the last listing'));
+
+    io.stdin.write('/quit\r');
+    await done;
+  });
+
+  it('/model list <filter> narrows the listing and /model 1 picks from the filtered list', async (t) => {
+    const server = createServer((req, res) => {
+      if (req.url === '/api/v0/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'alpha-1', max_context_length: 4096 },
+              { id: 'beta-2', max_context_length: 8192 },
+              { id: 'beta-3', max_context_length: 16384 },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    const io = makeIo();
+    const done = runTui('', {
+      provider: 'lmstudio',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      cwd: '.',
+      promptHistoryMax: 0,
+      modelListMax: 1,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await new Promise((resolve) => server.close(resolve));
+    });
+    io.stdin.write('/model list beta\r');
+    await waitFor(() => io.text().includes('beta-2'));
+    assert.match(io.text(), /1 more \(\/model list <filter> to narrow\)/);
+    io.stdin.write('/model 1\r');
+    await waitFor(() => io.text().includes('model set to beta-2'));
+    await waitFor(() => io.frame().includes('kodr beta-2'));
+    io.stdin.write('/quit\r');
+    await done;
+  });
+
+  it('/model prints a notice without crashing when the provider is unreachable', async (t) => {
+    const server = createServer();
+    await new Promise((resolve) =>
+      server.listen(0, '127.0.0.1', () => resolve(undefined)),
+    );
+    const { port } = /** @type {import('node:net').AddressInfo} */ (
+      server.address()
+    );
+    await new Promise((resolve) => server.close(resolve));
+
+    const io = makeIo();
+    const done = runTui('', {
+      provider: 'lmstudio',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      cwd: '.',
+      promptHistoryMax: 0,
+      modelListTimeoutMs: 500,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+    });
+    io.stdin.write('/model\r');
+    await waitFor(() => io.text().includes('could not list models:'));
+    io.stdin.write('/quit\r');
+    await done;
+  });
 });
 
 function git(cwd, ...args) {

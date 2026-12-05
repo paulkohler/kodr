@@ -1,0 +1,79 @@
+name: tui-model-picker
+status: implemented
+
+description: >
+  Provider-backed `/model` picker in the TUI, mirroring `/resume`
+  (specs/tui-resume.yaml). Previously `/model` only printed the current
+  setting and required typing an exact model id from memory, even though the
+  provider already exposes its available models (`kodr models`). Now `/model`
+  (or `/model list [filter]`) queries the active provider, lists matching
+  models numbered with load state and context length, and `/model <n>`
+  switches to the nth model from the latest listing.
+
+inputs:
+  modelListMax:
+    type: number
+    required: false
+    description: >
+      Maximum number of models shown in one `/model` listing.
+      options.modelListMax; default 20.
+  modelListTimeoutMs:
+    type: number
+    required: false
+    description: >
+      Timeout in ms for querying the provider's model listing.
+      options.modelListTimeoutMs; default 5000.
+
+constraints:
+  - >
+    `/model` with no argument prints the current model setting (or auto when
+    none is pinned) and, when idle, queries the active provider for available
+    models and lists them numbered (`1.`, `2.`, ...). While a run is active,
+    `/model` with no argument still prints the current setting without
+    querying.
+  - >
+    `/model list [filter]` queries the provider and lists models whose id
+    contains `filter` (case-insensitive substring match). Rejected while a
+    run is active.
+  - >
+    `/model <n>` (a positive integer) switches to the nth model from the
+    latest listing (`session.model` and `state.model`), mirroring
+    `/resume <n>`. Rejected while a run is active; a number outside the
+    latest listing prints a notice.
+  - >
+    `/model <id>` (non-numeric, not `list`) pins that exact model id directly
+    when idle, preserving direct switching when you already know the id.
+  - >
+    Provider adaptation: uses `provider.richModels()` when present and
+    non-empty (LM Studio: shows `loaded` state and `loaded / max` or `max`
+    context length); otherwise falls back to `provider.models()` (OpenRouter:
+    shows `context_length` when integer; Ollama: id only).
+  - >
+    Loaded models are listed first (preserving provider order within loaded
+    and non-loaded groups). The currently selected model is marked `(current)`.
+  - >
+    The listing is capped at `modelListMax` (default 20). When more models
+    matched, a trailing dim line reports how many were omitted and suggests
+    `/model list <filter>` to narrow.
+  - >
+    Network, provider, or auth failures never crash the TUI -- they print a
+    notice (`could not list models: <msg>`).
+
+tests:
+  unit:
+    - normalizeModels orders loaded models first and preserves order within groups
+    - normalizeModels normalizes LM Studio richModels, OpenRouter context_length, and plain Ollama entries
+    - filterModels filters case-insensitively and caps results at maxListed while reporting total
+    - formatModelChoice formats loaded state, context length, and current marker
+    - fetchAvailableModels prefers non-empty richModels, falls back to models, and returns an error object on failure
+    - /model returns effect=model-list when idle, /model list <filter> passes the filter, and /model <n> returns effect=model-pick
+  integration:
+    - /model in the running TUI lists provider models with context info and /model <n> switches the header model
+    - /model list <filter> narrows the listing and /model 1 picks from the filtered list
+    - /model prints a notice without crashing when the provider is unreachable
+
+deliverables:
+  - src/tui-models.mjs (normalization, filtering, formatting, provider fetch)
+  - /model picker dispatch in src/tui-commands.mjs and wiring in src/tui.mjs
+  - test/tui-models.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

@@ -20,6 +20,10 @@ It needs a real interactive terminal (it can't be combined with `--json`,
 - **Multi-turn by default.** A follow-up continues the _same_ conversation
   (the same mechanism as [continuation](usage.md#continue-a-conversation)) —
   no need to restate context.
+- **Pick a model (`/model`).** `/model` prints the current model and queries the
+  active provider to list available models (with load state and context length
+  when reported), `/model list <filter>` narrows the list, and `/model 2`
+  switches to the second one — or `/model <id>` to pin a model name directly.
 - **Pick up where you left off.** `kodr tui --continue last` draws the
   earlier conversation into the scrollback as it looked live: your prompts,
   the answers, and each tool call, with its full output behind Ctrl+O. Inside
@@ -224,7 +228,7 @@ run is active.
 | `/plan`                 | Toggle plan mode: read and plan, no file changes (Shift+Tab)   |
 | `/resume [n]`           | List recent conversations, or continue the nth one              |
 | `/stop`, `/cancel`      | Abort the in-flight run or `!` command without quitting       |
-| `/model [id]`           | Show the current model, or switch to another for the next turn |
+| `/model [n \| id \| list [filter]]` | Show the current model and list available models, or switch to one |
 | `/provider`             | Show the current provider                                      |
 | `/context`, `/tokens`   | Show the context window and the last call's token counts       |
 | `/cost`                 | Show accumulated cost (OpenRouter; `$0` locally)               |

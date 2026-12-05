@@ -71,8 +71,8 @@ outputs:
     description: >
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
-      (abort the in-flight run), compact, undo, resume-list, resume, copy,
-      plan, diff, doctor, or mouse.
+      (abort the in-flight run), compact, undo, resume-list, resume, model-list,
+      model-pick, copy, plan, diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -133,8 +133,11 @@ constraints:
     the AbortSignal path (specs/cancel.yaml) without leaving the TUI. Effect cancel-run while
     running; a no-op notice when idle."
   - >
-    "/model [id]: with no argument, print the current model; with an id, set the
-    model (session + header) for subsequent turns. Rejected while busy."
+    "/model [n | id | list [filter]]: with no argument, print the current
+    model and (when idle) list available models from the provider
+    (specs/tui-model-picker.yaml). `list [filter]` narrows by substring, `<n>`
+    switches to the nth listed model, and `<id>` pins that exact model id.
+    With an argument, rejected while busy."
   - >
     "/provider: print the resolved provider. Print-only (switching provider
     mid-session is out of scope)."
@@ -243,8 +246,8 @@ tests:
     - /retry with a prior prompt returns effect=start-run and the prompt to re-run
     - /retry with no prior prompt is a no-op with a notice
     - /stop returns effect=cancel-run when running and a no-op notice when idle
-    - /model with no argument prints the current model; with an id sets it (when idle)
-    - /model is rejected with a notice while a run is active
+    - /model prints the current model, returns effect=model-list when idle, supports /model list <filter> and /model <n>, and sets an id directly
+    - /model with an argument is rejected with a notice while a run is active
     - /context prints the window and the last call's token counts, not a session sum
     - /context shows the last prompt as a percentage of a known window, and omits it when no window is known
     - /context falls back to the window the last run resolved when none was set

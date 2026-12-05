@@ -270,28 +270,49 @@ describe('dispatchCommand', () => {
     assert.match(plain(idle).join('\n'), /nothing is running/);
   });
 
-  it('/model prints the current model, and sets it when idle', () => {
+  it('/model prints the current model, returns effect=model-list when idle, supports list/pick, and sets an id directly', () => {
     const state = createTuiState({ model: 'gemma' });
     const session = makeSession({ model: 'gemma' });
-    dispatchCommand('/model', state, session);
+    const listOutcome = dispatchCommand('/model', state, session);
     assert.match(plain(state).join('\n'), /model: gemma/);
+    assert.equal(listOutcome.effect, 'model-list');
+    assert.equal(listOutcome.filter, '');
 
-    dispatchCommand('/model gpt-oss-20b', state, session);
+    const filtered = dispatchCommand('/model list qwen', state, session);
+    assert.equal(filtered.effect, 'model-list');
+    assert.equal(filtered.filter, 'qwen');
+
+    const picked = dispatchCommand('/model 2', state, session);
+    assert.equal(picked.effect, 'model-pick');
+    assert.equal(picked.number, 2);
+
+    const direct = dispatchCommand('/model gpt-oss-20b', state, session);
+    assert.equal(direct.effect, 'none');
     assert.equal(session.model, 'gpt-oss-20b');
     assert.equal(state.model, 'gpt-oss-20b');
   });
 
   it('/model with none chosen says each run resolves the loaded model', () => {
     const state = createTuiState();
-    dispatchCommand('/model', state, makeSession({ model: undefined }));
+    const outcome = dispatchCommand(
+      '/model',
+      state,
+      makeSession({ model: undefined }),
+    );
     assert.match(plain(state).join('\n'), /model: auto/);
+    assert.equal(outcome.effect, 'model-list');
   });
 
-  it('/model is rejected while a run is active', () => {
+  it('/model with an argument is rejected while a run is active, while bare /model only prints current', () => {
     const state = createTuiState();
     setRunning(state, true);
     const session = makeSession({ model: 'gemma' });
-    dispatchCommand('/model other', state, session);
+    const bare = dispatchCommand('/model', state, session);
+    assert.equal(bare.effect, 'none');
+    assert.match(plain(state).join('\n'), /model: gemma/);
+
+    const busy = dispatchCommand('/model other', state, session);
+    assert.equal(busy.effect, 'none');
     assert.equal(session.model, 'gemma');
     assert.match(plain(state).join('\n'), /unavailable while a run is active/);
   });

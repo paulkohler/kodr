@@ -67,9 +67,10 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | copy | plan | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | copy | plan | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
- * @property {number} [number] - The listed conversation, for effect resume
+ * @property {number} [number] - The listed item, for effect resume or model-pick
+ * @property {string} [filter] - Substring filter, for effect model-list
  * @property {{ text: string, label: string, blocks: number }} [copy] - What to copy, for effect copy
  */
 
@@ -112,7 +113,7 @@ export const COMMANDS = [
   },
   {
     names: ['model'],
-    summary: 'show or set the model (/model <id>)',
+    summary: 'list available models, or switch (/model <n|id> | list [filter])',
     run: cmdModel,
   },
   { names: ['provider'], summary: 'show the provider', run: cmdProvider },
@@ -288,13 +289,17 @@ export function dispatchCommand(input, state, session) {
   }
   echoPrompt(state, input.trim());
   const result = def.run(state, parsed.arg, session) || {};
-  return {
+  const outcome = {
     handled: true,
     effect: result.effect || 'none',
     prompt: result.prompt,
     number: result.number,
     copy: result.copy,
   };
+  if (result.filter !== undefined) {
+    outcome.filter = result.filter;
+  }
+  return outcome;
 }
 
 function cmdHelp(state) {
@@ -386,10 +391,20 @@ function cmdModel(state, arg, session) {
         "model: auto -- each run uses the provider's loaded/default model (/model <id> to pin one)",
       );
     }
-    return { effect: 'none' };
+    if (state.running) {
+      return { effect: 'none' };
+    }
+    return { effect: 'model-list', filter: '' };
   }
   if (state.running) {
     return rejectWhileBusy(state, '/model');
+  }
+  const listMatch = /^list(?:\s+(.*))?$/i.exec(arg);
+  if (listMatch) {
+    return { effect: 'model-list', filter: (listMatch[1] || '').trim() };
+  }
+  if (/^\d+$/.test(arg)) {
+    return { effect: 'model-pick', number: Number(arg) };
   }
   session.model = arg;
   state.model = arg;
