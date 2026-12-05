@@ -16,6 +16,7 @@ import {
   renderMarkdown,
   renderMarkdownLines,
 } from './tui-markdown.mjs';
+import { highlightAnsi } from './tui-scroll-search.mjs';
 import { viewLines } from './tui-state.mjs';
 
 export { createMarkdownRenderer, renderMarkdown, renderMarkdownLines };
@@ -176,6 +177,17 @@ function searchHint(search) {
   return `${DIM}search: ${RESET}${search.query}${DIM} · ctrl-r: older · enter: edit · esc: cancel${RESET}`;
 }
 
+// The Ctrl+F scrollback search line (specs/tui-scroll-search.yaml).
+function findHint(find) {
+  if (!find.query) {
+    return `${DIM}find: type to search · esc: cancel${RESET}`;
+  }
+  if (find.matches.length === 0) {
+    return `${YELLOW}find: ${find.query} · no match${RESET}${DIM} · esc: cancel${RESET}`;
+  }
+  return `${DIM}find: ${RESET}${find.query}${DIM} (${find.current + 1}/${find.matches.length}) · ctrl-f/↑: older · ↓: newer · enter: jump · esc: cancel${RESET}`;
+}
+
 function headerLine(state, now) {
   const phase =
     state.running && state.phase
@@ -276,13 +288,27 @@ export function scrollbackView(state, cols, height) {
   const output = wrappedOutput(state, cols);
   const start = viewStart(state, output, cols, height);
   const end = Math.min(output.total, start + height);
+  const find = state.find;
+  let activeStart = -1;
+  let activeEnd = -1;
+  if (find?.query && find.current >= 0) {
+    const activeLine = find.matches[find.current];
+    activeStart = output.offsets[activeLine] ?? -1;
+    activeEnd = output.offsets[activeLine + 1] ?? output.total;
+  }
   const lines = [];
   for (let i = start; i < end; i += 1) {
+    let row = '';
     if (i < output.rows.length) {
-      lines.push(output.rows[i]);
+      row = output.rows[i];
     } else {
-      lines.push(output.live[i - output.rows.length]);
+      row = output.live[i - output.rows.length];
     }
+    if (find?.query) {
+      const isActive = i >= activeStart && i < activeEnd;
+      row = highlightAnsi(row, find.query, isActive);
+    }
+    lines.push(row);
   }
   return { lines, below: output.total - end };
 }
@@ -416,6 +442,9 @@ function hintLines(state, cols, maxRows) {
   }
   if (state.search) {
     return [searchHint(state.search)];
+  }
+  if (state.find) {
+    return [findHint(state.find)];
   }
   // A `!` line is a shell command: no @ or slash suggestions, just what it
   // does (specs/tui-shell-commands.yaml).

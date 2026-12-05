@@ -67,11 +67,12 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | edit | copy | plan | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | edit | find | copy | plan | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  * @property {number} [number] - The listed item, for effect resume or model-pick
  * @property {string} [filter] - Substring filter, for effect model-list
  * @property {string} [text] - Initial seed text, for effect edit
+ * @property {string} [query] - Initial search query, for effect find
  * @property {{ text: string, label: string, blocks: number }} [copy] - What to copy, for effect copy
  */
 
@@ -133,6 +134,11 @@ export const COMMANDS = [
     names: ['edit'],
     summary: 'open the prompt in your external editor (ctrl+g)',
     run: cmdEdit,
+  },
+  {
+    names: ['find'],
+    summary: 'search scrollback output (ctrl+f)',
+    run: cmdFind,
   },
   {
     names: ['copy'],
@@ -307,6 +313,9 @@ export function dispatchCommand(input, state, session) {
   }
   if (result.text !== undefined) {
     outcome.text = result.text;
+  }
+  if (result.query !== undefined) {
+    outcome.query = result.query;
   }
   return outcome;
 }
@@ -564,6 +573,11 @@ function cmdEdit(state, arg) {
     return rejectWhileBusy(state, '/edit');
   }
   return { effect: 'edit', text: arg };
+}
+
+// specs/tui-scroll-search.yaml: the shell opens scrollback search.
+function cmdFind(_state, arg) {
+  return { effect: 'find', query: arg };
 }
 
 // specs/tui-copy.yaml: the shell sends the text to the clipboard.

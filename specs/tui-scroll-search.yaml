@@ -1,0 +1,72 @@
+name: tui-scroll-search
+status: implemented
+
+description: >
+  In-pane scrollback search for the TUI (`Ctrl+F` and `/find [query]`).
+  With `Ctrl+O` expanded tool output and `/resume` history replay,
+  scrollback grows long, while `Ctrl+R` only searches submitted prompt
+  history. This opens a search bar in the hint area that matches across
+  the active scrollback view (including expanded tool details), highlights
+  matches inline, and jumps `scrollAnchor` between matches without touching
+  the prompt input.
+
+inputs:
+  query:
+    type: string
+    required: false
+    description: Optional initial search query (e.g. from `/find <query>`)
+
+constraints:
+  - >
+    `Ctrl+F` (outside command approval and `Ctrl+R` history search) and
+    `/find [query]` open the scrollback search bar in the hint area without
+    modifying `state.input`. Works both idle and while a run is active.
+  - >
+    Searches `viewLines(state)` (the active view -- collapsed scrollback, or
+    expanded scrollback with tool details when `Ctrl+O` is active), matching
+    case-insensitively against ANSI-stripped line text.
+  - >
+    Typing updates the query live and jumps `scrollAnchor` to the newest
+    matching line (`{ line, column: 0 }`). Backspacing or emptying the query
+    restores `savedAnchor` when nothing matches. Pasting appends collapsed
+    single-line text to the query.
+  - >
+    `Ctrl+F`, `Ctrl+P`, or `Up` steps to the next older match (wrapping
+    around); `Ctrl+N` or `Down` steps to the next newer match (wrapping
+    around). `PageUp`, `PageDown`, `Ctrl+Home`, and `Ctrl+End` still scroll
+    the pane while searching.
+  - >
+    `Enter` closes the search bar and stays at the jumped scroll position
+    (`scrollAnchor` preserved); `Esc`, `Ctrl+G`, or `Ctrl+C` closes the
+    search bar and restores the `scrollAnchor` from before the search started.
+  - >
+    Visible matching text in the scrollback pane is highlighted (`REVERSE` on
+    the active match line, bold yellow on other visible matches) at render
+    time without invalidating `wrapCache` or changing `displayWidth`.
+  - >
+    Toggling `Ctrl+O` while searching refreshes matches against the newly
+    active view and re-anchors.
+  - >
+    The hint bar shows `find: <query> (<n>/<total>) · ctrl-f/↑: older · ↓:
+    newer · enter: jump · esc: cancel`, or `no match` in yellow when
+    unmatched, or `type to search` when empty.
+
+tests:
+  unit:
+    - startScrollSearch, scrollSearchType, and scrollSearchBackspace match case-insensitively across ANSI lines and anchor to the newest match without changing state.input
+    - scrollSearchStep steps older and newer with wrap-around
+    - acceptScrollSearch keeps the jumped scrollAnchor while cancelScrollSearch restores the prior scrollAnchor
+    - refreshScrollSearch updates matches when toggleExpanded switches between collapsed scrollback and Ctrl+O expanded output
+    - highlightAnsi highlights case-insensitive matches across ANSI escapes without changing displayWidth
+    - /find returns effect=find with optional query both idle and while a run is active
+    - renderFrame shows the find hint bar and highlights visible scrollback matches
+  integration:
+    - Ctrl+F searches scrollback, jumps and steps across matches, Enter keeps the scroll position with draft intact, and Esc restores live output
+    - /find <query> opens scrollback search pre-filled and highlights the match
+    - toggling Ctrl+O during Ctrl+F searches inside expanded tool output
+
+deliverables:
+  - src/tui-scroll-search.mjs (pure search state mutators and highlightAnsi)
+  - find state on src/tui-state.mjs, highlight + hint in src/tui-render.mjs, /find in src/tui-commands.mjs, Ctrl+F wiring in src/tui.mjs
+  - test/tui-scroll-search.test.mjs, test/tui-commands.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md

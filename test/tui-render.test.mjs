@@ -11,6 +11,7 @@ import {
   truncateAnsi,
   wrapAnsi,
 } from '../src/tui-render.mjs';
+import { startScrollSearch } from '../src/tui-scroll-search.mjs';
 import {
   createTuiState,
   pushLine,
@@ -522,5 +523,21 @@ describe('renderFrame', () => {
     const frame = renderFrame(state, size, 5000);
     assert.ok(frame.includes('verify'), 'header reflects the phase');
     assert.ok(frame.includes('5s'), 'header shows elapsed seconds');
+  });
+
+  it('shows the find hint bar and highlights visible scrollback matches', () => {
+    const state = createTuiState();
+    pushLine(state, 'first needle');
+    pushLine(state, 'other line');
+    pushLine(state, 'second needle');
+    startScrollSearch(state, 'needle');
+    const matched = renderFrame(state, { rows: 10, cols: 80 }, 0);
+    assert.ok(matched.includes('find: '));
+    assert.ok(matched.includes('(2/2)'));
+    assert.ok(matched.includes('\x1b[7mneedle\x1b[27m'));
+
+    startScrollSearch(state, 'absent');
+    const missing = renderFrame(state, { rows: 10, cols: 80 }, 0);
+    assert.ok(missing.includes('find: absent · no match'));
   });
 });

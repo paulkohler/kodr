@@ -529,6 +529,18 @@ describe('dispatchCommand', () => {
     assert.match(plain(busy).join('\n'), /unavailable while a run is active/);
   });
 
+  it('/find returns effect=find with optional query both idle and while a run is active', () => {
+    const state = createTuiState();
+    const bare = dispatchCommand('/find', state, makeSession());
+    assert.equal(bare.effect, 'find');
+    assert.equal(bare.query, '');
+
+    setRunning(state, true);
+    const busy = dispatchCommand('/find needle', state, makeSession());
+    assert.equal(busy.effect, 'find');
+    assert.equal(busy.query, 'needle');
+  });
+
   it('/plan returns the plan effect', () => {
     const state = createTuiState();
     assert.equal(dispatchCommand('/plan', state, makeSession()).effect, 'plan');

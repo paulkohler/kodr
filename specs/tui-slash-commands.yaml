@@ -72,7 +72,7 @@ outputs:
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
       (abort the in-flight run), compact, undo, resume-list, resume, model-list,
-      model-pick, edit, copy, plan, diff, doctor, or mouse.
+      model-pick, edit, find, copy, plan, diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -161,6 +161,10 @@ constraints:
     "/edit [seed]: open the prompt in the configured external editor
     (specs/tui-external-editor.yaml), seeded with the optional argument. Effect
     edit. Rejected while busy."
+  - >
+    "/find [query]: search the scrollback output (Ctrl+F;
+    specs/tui-scroll-search.yaml), optionally pre-filled with `query`. Effect
+    find. Works mid-run."
   - >
     "/copy [n]: copy the last answer, or its nth code block, to the
     clipboard (specs/tui-copy.yaml). Effect copy, carrying the text; the
@@ -265,6 +269,7 @@ tests:
     - /diff and /doctor defer to the shell via their effect
     - /copy hands the last answer or a code block to the shell, even mid-run, and notes when there is nothing
     - /edit returns effect=edit with optional seed text and is rejected while a run is active
+    - /find returns effect=find with optional query both idle and while a run is active
     - /plan returns the plan effect
     - /compact returns effect=compact when idle
     - /quit returns effect=quit

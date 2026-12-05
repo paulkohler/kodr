@@ -161,6 +161,12 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   prompt and the newest one containing it fills the input; **Ctrl+R** again
   goes further back. **Enter** keeps it in the input to edit (a second Enter
   sends), **Esc** puts back what you were typing.
+- **Scrollback search (Ctrl+F).** **Ctrl+F** (or `/find [query]`) searches
+  the scrollback output (including `Ctrl+O` expanded tool details when open)
+  and highlights matches live. **Ctrl+F**, **Ctrl+P**, or **↑** steps to older
+  matches; **Ctrl+N** or **↓** steps to newer matches. **Enter** stays at the
+  matched scroll position without touching your draft; **Esc** restores where
+  you were.
 - **Optional command approval.** Add `--approve-commands` and the TUI asks
   for `y/N` before each `run_command`; deny one and the model gets an error
   result instead of the command running. Answer **`a`** to run it and allow
@@ -241,6 +247,7 @@ run is active.
 | `/history`, `/messages` | Show the conversation so far                                   |
 | `/copy [n]`             | Copy the last answer, or its nth code block, to the clipboard  |
 | `/edit [seed]`          | Open the prompt in `$VISUAL` / `$EDITOR` (Ctrl+G)              |
+| `/find [query]`         | Search scrollback output (Ctrl+F)                              |
 | `/test [command]`       | Show or set the verification command for the next turn         |
 | `/approve [list\|clear]` | Toggle per-command approval; list or clear always-allowed commands |
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |

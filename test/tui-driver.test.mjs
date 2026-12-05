@@ -121,12 +121,12 @@ describe('tui driver (in-process)', () => {
     io.stdin.write(`\x1b[M${String.fromCharCode(96, 37, 37)}`);
     await waitFor(() => io.frame().includes('2 lines below'));
     io.stdin.write('\x1b[5~');
-    await waitFor(() => io.frame().includes('/compact —'));
+    await waitFor(() => io.frame().includes('/plan —'));
     io.stdin.write('\x1b[1;5F');
     await waitFor(() => !io.frame().includes('lines below'));
     io.stdin.write('\x1b[1;5H');
     await waitFor(() => io.frame().includes('lines below'));
-    io.stdin.write('\x1b[6~\x1b[6~');
+    io.stdin.write('\x1b[6~\x1b[6~\x1b[6~');
     await waitFor(() => !io.frame().includes('lines below'));
     // Ordinary Home/End still edit input, including after mouse navigation.
     io.stdin.write('\x1b[H!\x1b[F?');
@@ -1875,7 +1875,7 @@ describe('tui driver (in-process)', () => {
       stdout: io.stdout,
     });
     t.after(async () => {
-      io.stdin.write('\x03\x03');
+      io.stdin.write('\x03\x03\x03');
       await done;
     });
     io.stdin.write('/model\r');
@@ -1986,7 +1986,7 @@ writeFileSync(process.argv[2], prev + ' expanded\\n');
       stdout: io.stdout,
     });
     t.after(async () => {
-      io.stdin.write('\x03\x03');
+      io.stdin.write('\x03\x03\x03');
       await done;
     });
     await waitFor(() => io.frame().includes('enter: send'));
@@ -2042,6 +2042,109 @@ writeFileSync(process.argv[2], prev + ' expanded\\n');
     assert.ok(frame.includes('└─'));
     assert.ok(frame.includes('┌─ #2'));
     assert.ok(frame.includes('│ plain'));
+    io.stdin.write('/quit\r');
+    await done;
+  });
+
+  it('Ctrl+F searches scrollback, jumps and steps across matches, Enter keeps the scroll position, and Esc restores live output', async (t) => {
+    const io = makeIo();
+    Object.assign(io.stdout, { rows: 10, columns: 80 });
+    const done = runTui('/help', {
+      ...baseOptions,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03\x03');
+      await done;
+    });
+    await waitFor(() => io.frame().includes('/quit'));
+    io.stdin.write('my draft');
+    await waitFor(() => io.frame().includes('my draft'));
+
+    io.stdin.write('\x06'); // Ctrl+F
+    await waitFor(() => io.frame().includes('find: type to search'));
+    io.stdin.write('command');
+    await waitFor(() => /find: command \(\d+\/\d+\)/.test(io.frame()));
+    const countMatch = /find: command \((\d+)\/(\d+)\)/.exec(io.frame());
+    assert.ok(countMatch && Number(countMatch[2]) >= 2);
+    const total = Number(countMatch[2]);
+    assert.equal(Number(countMatch[1]), total);
+    assert.match(io.frame(), /lines below · Ctrl\+End: live/);
+    assert.match(io.frame(), /my draft/);
+
+    // Ctrl+F steps to the older match; Down steps back to newer.
+    io.stdin.write('\x06');
+    await waitFor(() =>
+      io.frame().includes(`find: command (${total - 1}/${total})`),
+    );
+    io.stdin.write('\x1b[B'); // Down
+    await waitFor(() =>
+      io.frame().includes(`find: command (${total}/${total})`),
+    );
+
+    // Esc restores live output and leaves the draft untouched.
+    io.stdin.write('\x1b');
+    await waitFor(() => !io.frame().includes('find:'));
+    await waitFor(() => !io.frame().includes('lines below'));
+    assert.match(io.frame(), /my draft/);
+
+    // /find jumps and Enter stays at the jumped scroll position.
+    io.stdin.write('\x15/find verify\r');
+    await waitFor(() => io.frame().includes('find: verify (2/2)'));
+    io.stdin.write('\x06');
+    await waitFor(() => io.frame().includes('find: verify (1/2)'));
+    io.stdin.write('\r');
+    await waitFor(() => !io.frame().includes('find:'));
+    assert.match(io.frame(), /lines below · Ctrl\+End: live/);
+
+    io.stdin.write('/quit\r');
+    await done;
+  });
+
+  it('toggling Ctrl+O during Ctrl+F searches inside expanded tool output', async (t) => {
+    const stub = await startStubModel(
+      () => {},
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(
+            'data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\"notes.md\\"}"}}]}}]}\n\ndata: [DONE]\n\n',
+          );
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"all done"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-find-expand-'));
+    await writeFile(join(cwd, 'notes.md'), 'alpha\nhidden_needle\nomega\n');
+    const io = makeIo();
+    Object.assign(io.stdout, { rows: 14, columns: 80 });
+    const done = runTui('read notes', {
+      provider: 'lmstudio',
+      baseUrl: stub.baseUrl,
+      cwd,
+      promptHistoryMax: 0,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    });
+    await waitFor(() => io.text().includes('all done'), 5000);
+    io.stdin.write('\x06'); // Ctrl+F
+    await waitFor(() => io.frame().includes('find: type to search'));
+    io.stdin.write('hidden_needle');
+    await waitFor(() => io.frame().includes('find: hidden_needle · no match'));
+    io.stdin.write('\x0f'); // Ctrl+O expands tool output
+    await waitFor(() => io.frame().includes('find: hidden_needle (1/1)'));
+    assert.match(io.frame(), /│ hidden_needle/);
+    io.stdin.write('\x1b');
+    await waitFor(() => !io.frame().includes('find:'));
     io.stdin.write('/quit\r');
     await done;
   });

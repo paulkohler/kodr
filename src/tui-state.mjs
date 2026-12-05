@@ -41,6 +41,7 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {number|null} historyIndex - The recalled entry, or null while editing the draft
  * @property {string} historyDraft - The input as it was before the first Ctrl+P
  * @property {import('./tui-history-search.mjs').HistorySearch|null} search - A Ctrl+R search in progress
+ * @property {import('./tui-scroll-search.mjs').ScrollSearch|null} find - A Ctrl+F scrollback search in progress
  */
 
 /** Default cap on the rows slash-command suggestions may wrap onto. */
@@ -107,6 +108,8 @@ export function createTuiState(init = {}) {
     historyDraft: '',
     // Ctrl+R search (specs/tui-history-search.yaml); null when not searching.
     search: null,
+    // Ctrl+F scrollback search (specs/tui-scroll-search.yaml); null when inactive.
+    find: null,
   };
 }
 

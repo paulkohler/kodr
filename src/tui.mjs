@@ -76,6 +76,15 @@ import {
   loadConversation,
   localTime,
 } from './tui-resume.mjs';
+import {
+  acceptScrollSearch,
+  cancelScrollSearch,
+  refreshScrollSearch,
+  scrollSearchBackspace,
+  scrollSearchStep,
+  scrollSearchType,
+  startScrollSearch,
+} from './tui-scroll-search.mjs';
 import { parseShellLine, shellNote, shellResultLines } from './tui-shell.mjs';
 import {
   backspace,
@@ -776,6 +785,11 @@ export function runTui(firstPrompt, options) {
         requestRender();
         return;
       }
+      if (state.find && !state.approval) {
+        cancelScrollSearch(state);
+        requestRender();
+        return;
+      }
       onCtrlC();
       return;
     }
@@ -783,13 +797,20 @@ export function runTui(firstPrompt, options) {
     if (state.quitPending) {
       standDownQuit();
     }
-    if (handleScrollKey(key)) {
-      return;
-    }
     // Any time, even at an approval prompt (specs/tui-tool-output.yaml).
     if (key.ctrl && key.name === 'o') {
       toggleExpanded(state);
+      if (state.find) {
+        refreshScrollSearch(state);
+      }
       requestRender();
+      return;
+    }
+    if (state.find && !state.approval && handleFindKey(str, key)) {
+      requestRender();
+      return;
+    }
+    if (handleScrollKey(key)) {
       return;
     }
     if (state.approval) {
@@ -807,6 +828,11 @@ export function runTui(firstPrompt, options) {
     }
     if (state.search) {
       handleSearchKey(str, key);
+      requestRender();
+      return;
+    }
+    if (key.ctrl && key.name === 'f') {
+      startScrollSearch(state);
       requestRender();
       return;
     }
@@ -854,6 +880,10 @@ export function runTui(firstPrompt, options) {
     if (state.search) {
       if ('text' in paste) {
         searchType(state, paste.text.replace(/\s+/g, ' '));
+      }
+    } else if (state.find) {
+      if ('text' in paste) {
+        scrollSearchType(state, paste.text.replace(/\s+/g, ' '));
       }
     } else if ('tooLarge' in paste) {
       pushLine(
@@ -990,6 +1020,8 @@ export function runTui(firstPrompt, options) {
       pickModel(outcome.number);
     } else if (outcome.effect === 'edit') {
       openExternalEditor(outcome.text || '', false);
+    } else if (outcome.effect === 'find') {
+      startScrollSearch(state, outcome.query || '');
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
@@ -1267,6 +1299,37 @@ export function runTui(firstPrompt, options) {
     } else if (isPrintable(str, key)) {
       searchType(state, str);
     }
+  }
+
+  // Keys during a Ctrl+F scrollback search (specs/tui-scroll-search.yaml):
+  // Enter keeps the jumped anchor; Esc/Ctrl+G cancel and restore; page scroll
+  // keys still fall through to handleScrollKey.
+  function handleFindKey(str, key) {
+    if (
+      key.name === 'pageup' ||
+      key.name === 'pagedown' ||
+      (key.ctrl && (key.name === 'home' || key.name === 'end'))
+    ) {
+      return false;
+    }
+    if (key.name === 'escape' || (key.ctrl && key.name === 'g')) {
+      cancelScrollSearch(state);
+    } else if (key.name === 'return' && !isNewlineKey(key)) {
+      acceptScrollSearch(state);
+    } else if (
+      (key.ctrl && key.name === 'f') ||
+      key.name === 'up' ||
+      (key.ctrl && key.name === 'p')
+    ) {
+      scrollSearchStep(state, -1);
+    } else if (key.name === 'down' || (key.ctrl && key.name === 'n')) {
+      scrollSearchStep(state, 1);
+    } else if (key.name === 'backspace' && !key.meta && !key.ctrl) {
+      scrollSearchBackspace(state);
+    } else if (isPrintable(str, key)) {
+      scrollSearchType(state, str);
+    }
+    return true;
   }
 
   function handleEditKey(str, key) {
