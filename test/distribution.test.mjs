@@ -22,6 +22,8 @@ describe('CLI integration', () => {
     const result = await execute(process.execPath, [CLI, '--help']);
     assert.equal(result.code, 0);
     assert.match(result.stdout, /Usage:/);
+    assert.match(result.stdout, /kodr tui/);
+    assert.match(result.stdout, /Ollama/);
   });
 
   it('prints version and exits successfully', async () => {

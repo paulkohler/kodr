@@ -1407,13 +1407,14 @@ export function parseArgs(argv) {
 
 function printHelp() {
   const help = `
-kodr — a one-shot coding harness for LM Studio
+kodr — a coding agent for LM Studio, Ollama, and OpenRouter
 
 Usage:
   kodr run "your prompt"          Run a coding task
   kodr "your prompt"              Shorthand for 'kodr run'
-  kodr models                     List LM Studio models and their context windows
-  kodr doctor                     Preflight checks: LM Studio, a loaded model, git, Node.js version
+  kodr tui ["your prompt"]        Interactive full-screen terminal UI (also 'kodr --tui')
+  kodr models                     List available models from the configured provider
+  kodr doctor                     Preflight checks: provider, model, git, Node.js version
   kodr stats                      Aggregate rates (heal, retry, compaction, verify) across saved runs
   kodr replay <last|path>         Re-run a saved run's original prompt fresh, to check reproducibility
   kodr goal "<goal>"              Iterate run() until a model judge says the goal is met (specs/goal.yaml)
@@ -1432,8 +1433,8 @@ Options:
                                   http://localhost:11434/v1 for ollama -- pass
                                   https://ollama.com/v1 for Ollama's hosted API instead of a
                                   local install, with OLLAMA_API_KEY set)
-  --model <id>                    Model identifier (or KODR_MODEL; auto-detected from LM Studio
-                                  if omitted -- required with --provider openrouter)
+  --model <id>                    Model identifier (or KODR_MODEL; auto-detected for lmstudio and
+                                  ollama if omitted -- required with --provider openrouter)
   --reasoning                     Request reasoning tokens (or KODR_REASONING). Only
                                   --provider openrouter supports this today -- errors otherwise.
                                   See specs/provider.yaml.
