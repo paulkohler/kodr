@@ -72,7 +72,7 @@ outputs:
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
       (abort the in-flight run), compact, undo, resume-list, resume, model-list,
-      model-pick, copy, plan, diff, doctor, or mouse.
+      model-pick, edit, copy, plan, diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -94,7 +94,7 @@ constraints:
   - >
     A recognized command is dispatched immediately, even while a run is active
     (it is a session command, not a queued follow-up). Config commands that
-    would corrupt an in-flight run (/compact, /clear, /retry, /undo, /resume, /model, /test) are
+    would corrupt an in-flight run (/compact, /clear, /retry, /undo, /resume, /model, /edit, /test) are
     rejected with a notice while busy; view/inspection and /stop work mid-run.
   - >
     A dispatched command echoes its own `>`-prefixed line into scrollback, like
@@ -157,6 +157,10 @@ constraints:
   - >
     "/history (/messages): print a compact view of the conversation so far
     (role and truncated content), omitting the system message. Effect none."
+  - >
+    "/edit [seed]: open the prompt in the configured external editor
+    (specs/tui-external-editor.yaml), seeded with the optional argument. Effect
+    edit. Rejected while busy."
   - >
     "/copy [n]: copy the last answer, or its nth code block, to the
     clipboard (specs/tui-copy.yaml). Effect copy, carrying the text; the
@@ -260,6 +264,7 @@ tests:
     - /history prints a compact conversation view (omitting system) or notes when empty
     - /diff and /doctor defer to the shell via their effect
     - /copy hands the last answer or a code block to the shell, even mid-run, and notes when there is nothing
+    - /edit returns effect=edit with optional seed text and is rejected while a run is active
     - /plan returns the plan effect
     - /compact returns effect=compact when idle
     - /quit returns effect=quit

@@ -67,10 +67,11 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | copy | plan | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | edit | copy | plan | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  * @property {number} [number] - The listed item, for effect resume or model-pick
  * @property {string} [filter] - Substring filter, for effect model-list
+ * @property {string} [text] - Initial seed text, for effect edit
  * @property {{ text: string, label: string, blocks: number }} [copy] - What to copy, for effect copy
  */
 
@@ -127,6 +128,11 @@ export const COMMANDS = [
     names: ['diff'],
     summary: 'show the git diff of this session',
     run: cmdDiff,
+  },
+  {
+    names: ['edit'],
+    summary: 'open the prompt in your external editor (ctrl+g)',
+    run: cmdEdit,
   },
   {
     names: ['copy'],
@@ -298,6 +304,9 @@ export function dispatchCommand(input, state, session) {
   };
   if (result.filter !== undefined) {
     outcome.filter = result.filter;
+  }
+  if (result.text !== undefined) {
+    outcome.text = result.text;
   }
   return outcome;
 }
@@ -547,6 +556,14 @@ function cmdNotify(state, _arg, session) {
 // specs/tui-plan-mode.yaml: the shell toggles it, as Shift+Tab does.
 function cmdPlan() {
   return { effect: 'plan' };
+}
+
+// specs/tui-external-editor.yaml: the shell suspends and opens the editor.
+function cmdEdit(state, arg) {
+  if (state.running) {
+    return rejectWhileBusy(state, '/edit');
+  }
+  return { effect: 'edit', text: arg };
 }
 
 // specs/tui-copy.yaml: the shell sends the text to the clipboard.

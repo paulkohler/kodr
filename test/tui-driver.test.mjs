@@ -1883,6 +1883,119 @@ describe('tui driver (in-process)', () => {
     io.stdin.write('/quit\r');
     await done;
   });
+
+  it('Ctrl+G suspends the alternate screen, seeds the draft into the editor, restores the screen, and updates the input without sending', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'kodr-tui-edit-'));
+    const script = join(dir, 'ed.mjs');
+    const seenPath = join(dir, 'seen.txt');
+    await writeFile(
+      script,
+      `
+import { readFileSync, writeFileSync } from 'node:fs';
+const target = process.argv[2];
+writeFileSync(${JSON.stringify(seenPath)}, readFileSync(target, 'utf8'));
+writeFileSync(target, 'line one\\nline two\\n');
+`,
+    );
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      editor: `"${process.execPath}" "${script}"`,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    await waitFor(() => io.frame().includes('enter: send'));
+    io.stdin.write('initial draft');
+    await waitFor(() => io.frame().includes('initial draft'));
+    io.stdin.write('\x07'); // Ctrl+G
+    await waitFor(() => io.frame().includes('line two'));
+    assert.ok(io.raw().includes(TEARDOWN), 'suspended alt screen');
+    assert.equal(readFileSync(seenPath, 'utf8'), 'initial draft');
+    assert.match(io.frame(), /line one/);
+    assert.doesNotMatch(io.frame(), /› line one.*──/, 'not auto-sent');
+
+    io.stdin.write('\x15\x15\x15/quit\r');
+    await done;
+  });
+
+  it('/edit opens the editor with seed text, and non-zero exit preserves the previous draft', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'kodr-tui-slash-edit-'));
+    const okScript = join(dir, 'ok.mjs');
+    await writeFile(
+      okScript,
+      `
+import { readFileSync, writeFileSync } from 'node:fs';
+const prev = readFileSync(process.argv[2], 'utf8');
+writeFileSync(process.argv[2], prev + ' expanded\\n');
+`,
+    );
+    const failScript = join(dir, 'fail.mjs');
+    await writeFile(failScript, 'process.exit(2);\n');
+
+    const io1 = makeIo();
+    const done1 = runTui('', {
+      ...baseOptions,
+      editor: `"${process.execPath}" "${okScript}"`,
+      stdin: io1.stdin,
+      stdout: io1.stdout,
+    });
+    t.after(async () => {
+      io1.stdin.write('\x03\x03');
+      await done1;
+    });
+    await waitFor(() => io1.frame().includes('enter: send'));
+    io1.stdin.write('/edit seeded\r');
+    await waitFor(() => io1.frame().includes('seeded expanded'));
+    io1.stdin.write('\x15/quit\r');
+    await done1;
+
+    const io2 = makeIo();
+    const done2 = runTui('', {
+      ...baseOptions,
+      editor: `"${process.execPath}" "${failScript}"`,
+      stdin: io2.stdin,
+      stdout: io2.stdout,
+    });
+    t.after(async () => {
+      io2.stdin.write('\x03\x03');
+      await done2;
+      await rm(dir, { recursive: true, force: true });
+    });
+    await waitFor(() => io2.frame().includes('enter: send'));
+    io2.stdin.write('keep me');
+    await waitFor(() => io2.frame().includes('keep me'));
+    io2.stdin.write('\x07');
+    await waitFor(() => io2.text().includes('editor exited with status 2'));
+    assert.match(io2.frame(), /keep me/);
+    io2.stdin.write('\x15/quit\r');
+    await done2;
+  });
+
+  it('missing editor prints a notice without leaving the alternate screen', async (t) => {
+    const io = makeIo();
+    const done = runTui('', {
+      ...baseOptions,
+      editor: '',
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+    });
+    await waitFor(() => io.frame().includes('enter: send'));
+    io.stdin.write('\x07');
+    await waitFor(() => io.text().includes('no editor configured'));
+    assert.equal(io.raw().includes(TEARDOWN), false);
+    io.stdin.write('/quit\r');
+    await done;
+  });
 });
 
 function git(cwd, ...args) {

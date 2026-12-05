@@ -29,6 +29,7 @@ import {
   defaultClipboardCommand,
   pipeToCommand,
 } from './tui-copy.mjs';
+import { resolveEditor, runExternalEditor } from './tui-editor.mjs';
 import {
   cancelHistorySearch,
   searchBackspace,
@@ -156,6 +157,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   pasteCollapseChars?: number,
  *   clipboardCommand?: string,
  *   clipboardTimeoutMs?: number,
+ *   editor?: string,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -808,6 +810,10 @@ export function runTui(firstPrompt, options) {
       requestRender();
       return;
     }
+    if (key.ctrl && key.name === 'g') {
+      openExternalEditor(expandPastes(state.input, pastes), true);
+      return;
+    }
     if (key.name === 'escape') {
       interruptRun();
       return;
@@ -982,6 +988,8 @@ export function runTui(firstPrompt, options) {
       listModels(outcome.filter || '');
     } else if (outcome.effect === 'model-pick') {
       pickModel(outcome.number);
+    } else if (outcome.effect === 'edit') {
+      openExternalEditor(outcome.text || '', false);
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
       lastMessages = null;
@@ -1323,13 +1331,91 @@ export function runTui(firstPrompt, options) {
     }
   }
 
+  // Suspend the alt screen, edit prompt.md in $VISUAL / $EDITOR, and restore.
+  function openExternalEditor(initialText, preserveDraft) {
+    if (busy) {
+      pushLine(
+        state,
+        formatNotice('/edit is unavailable while a run is active'),
+      );
+      requestRender();
+      return;
+    }
+    const command = resolveEditor(options.editor, process.env);
+    if (!command) {
+      pushLine(
+        state,
+        formatNotice('no editor configured -- set VISUAL or EDITOR'),
+      );
+      requestRender();
+      return;
+    }
+    const previous = { input: state.input, cursor: state.cursor };
+    leaveScreen();
+    let result;
+    try {
+      result = runExternalEditor(command, initialText, {
+        cwd: options.cwd || '.',
+        maxChars: maxPasteChars(options.maxPasteChars),
+      });
+    } finally {
+      if (!cleaned) {
+        enterScreen();
+      }
+    }
+    if ('error' in result) {
+      if (preserveDraft) {
+        setInput(state, previous.input, previous.cursor);
+      }
+      pushLine(state, formatNotice(result.error));
+    } else {
+      setInput(state, result.text);
+    }
+    draw();
+  }
+
+  function enterScreen() {
+    detachInput = attachTuiInput(
+      stdin,
+      onKey,
+      (direction) => {
+        scroll(direction * (options.wheelScrollLines ?? 3));
+      },
+      { ...options, onPaste, onFocus },
+    );
+    if (stdin.isTTY) {
+      stdin.setRawMode(true);
+    }
+    stdin.resume();
+    stdout.on('resize', requestRender);
+    // Paste and key-reporting modes go on inside the alternate screen: the
+    // kitty protocol keeps a separate flag stack per screen.
+    stdout.write(
+      `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}${FOCUS_ON}`,
+    );
+  }
+
+  function leaveScreen() {
+    clearTimeout(renderTimer);
+    renderScheduled = false;
+    detachInput();
+    detachInput = () => {};
+    stdout.removeListener('resize', requestRender);
+    if (stdin.isTTY) {
+      stdin.setRawMode(false);
+    }
+    stdin.pause();
+    // Show cursor, reset scroll region, leave the alternate screen.
+    stdout.write(
+      `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}${FOCUS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`,
+    );
+  }
+
   function cleanup() {
     if (cleaned) {
       return;
     }
     cleaned = true;
-    clearTimeout(renderTimer);
-    detachInput();
     if (ticker) {
       clearInterval(ticker);
     }
@@ -1350,15 +1436,7 @@ export function runTui(firstPrompt, options) {
     if (currentAbort) {
       currentAbort.abort();
     }
-    stdout.removeListener('resize', requestRender);
-    if (stdin.isTTY) {
-      stdin.setRawMode(false);
-    }
-    stdin.pause();
-    // Show cursor, reset scroll region, leave the alternate screen.
-    stdout.write(
-      `${MOUSE_OFF}${ALT_SCROLL_OFF}${PASTE_OFF}${KEYS_OFF}${FOCUS_OFF}\x1b[?25h\x1b[r\x1b[?1049l`,
-    );
+    leaveScreen();
     process.removeListener('SIGTERM', onTerm);
     process.removeListener('exit', cleanup);
     process.removeListener('uncaughtException', onFatal);
@@ -1400,29 +1478,11 @@ export function runTui(firstPrompt, options) {
     }
   }
 
-  detachInput = attachTuiInput(
-    stdin,
-    onKey,
-    (direction) => {
-      scroll(direction * (options.wheelScrollLines ?? 3));
-    },
-    { ...options, onPaste, onFocus },
-  );
-  if (stdin.isTTY) {
-    stdin.setRawMode(true);
-  }
-  stdin.resume();
-  stdout.on('resize', requestRender);
   process.once('SIGTERM', onTerm);
   process.on('exit', cleanup);
   process.on('uncaughtException', onFatal);
   process.on('unhandledRejection', onFatal);
-
-  // Paste and key-reporting modes go on inside the alternate screen: the
-  // kitty protocol keeps a separate flag stack per screen.
-  stdout.write(
-    `\x1b[?1049h\x1b[?25l${ALT_SCROLL_ON}${mouseMode()}${PASTE_ON}${KEYS_ON}${FOCUS_ON}`,
-  );
+  enterScreen();
   if (options.priorMessages?.length) {
     drawConversation(options.priorMessages);
   }

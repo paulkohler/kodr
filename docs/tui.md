@@ -99,6 +99,10 @@ It needs a real interactive terminal (it can't be combined with `--json`,
   both work everywhere. The input grows to 8 rows and then scrolls within
   itself; ← / →, Home / End, and Backspace work across lines. Pastes over
   200,000 characters are refused with a notice (`KODR_MAX_PASTE_CHARS`).
+- **External editor (Ctrl+G).** Press **Ctrl+G** (or run `/edit [seed]`)
+  while idle to suspend the TUI and edit the prompt in `$VISUAL` or `$EDITOR`
+  (or `options.editor`). When the editor exits 0, the saved text lands in the
+  input box for review rather than sending right away.
 - **Big pastes stay out of the way.** A paste of more than 10 lines (or
   1,000 characters) shows in the input as `[paste #1 · 240 lines]`, so you
   can still see and edit the question around it, and Backspace right after
@@ -215,7 +219,7 @@ so `/help` is the safe way to see what's actually recognized.
 
 Most commands work mid-run (they act on the session, not the model). A few
 that would corrupt an in-flight turn — `/compact`, `/clear`, `/retry`,
-`/undo`, `/resume`, `/model`, `/test` — are declined with a notice while a
+`/undo`, `/resume`, `/model`, `/edit`, `/test` — are declined with a notice while a
 run is active.
 
 | Command                 | What it does                                                   |
@@ -235,6 +239,7 @@ run is active.
 | `/diff`                 | Show the `git diff` of everything changed this session         |
 | `/history`, `/messages` | Show the conversation so far                                   |
 | `/copy [n]`             | Copy the last answer, or its nth code block, to the clipboard  |
+| `/edit [seed]`          | Open the prompt in `$VISUAL` / `$EDITOR` (Ctrl+G)              |
 | `/test [command]`       | Show or set the verification command for the next turn         |
 | `/approve [list\|clear]` | Toggle per-command approval; list or clear always-allowed commands |
 | `/mouse`                | Toggle mouse capture (off: select/copy text; on: wheel via mouse) |

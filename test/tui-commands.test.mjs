@@ -99,7 +99,8 @@ describe('matchCommands', () => {
 
   it('only advertises primary names, not aliases', () => {
     // `/exit` is an alias of quit and `/cancel` of stop; neither is suggested.
-    assert.deepEqual(matchCommands('/e'), []);
+    assert.ok(!matchCommands('/e').includes('exit'));
+    assert.deepEqual(matchCommands('/ex'), []);
     assert.ok(!matchCommands('/c').includes('cancel'));
   });
 });
@@ -509,6 +510,23 @@ describe('dispatchCommand', () => {
     const empty = createTuiState();
     assert.equal(dispatchCommand('/copy', empty, makeSession()).effect, 'none');
     assert.match(plain(empty).join('\n'), /nothing to copy yet/);
+  });
+
+  it('/edit returns effect=edit with optional seed text and is rejected while a run is active', () => {
+    const idle = createTuiState();
+    const bare = dispatchCommand('/edit', idle, makeSession());
+    assert.equal(bare.effect, 'edit');
+    assert.equal(bare.text, '');
+
+    const seeded = dispatchCommand('/edit draft prompt', idle, makeSession());
+    assert.equal(seeded.effect, 'edit');
+    assert.equal(seeded.text, 'draft prompt');
+
+    const busy = createTuiState();
+    setRunning(busy, true);
+    const rejected = dispatchCommand('/edit', busy, makeSession());
+    assert.equal(rejected.effect, 'none');
+    assert.match(plain(busy).join('\n'), /unavailable while a run is active/);
   });
 
   it('/plan returns the plan effect', () => {

@@ -1,0 +1,88 @@
+name: tui-external-editor
+status: implemented
+
+description: >
+  Open the TUI prompt in an external editor via `Ctrl+G` or `/edit [seed]`.
+  Multi-line input and paste collapse work well for quick prompts, but writing
+  or revising a longer specification in a terminal input box is cramped. This
+  suspends the alternate screen, launches `$VISUAL` / `$EDITOR` (or
+  `options.editor`) on a temporary Markdown file, and loads the saved result
+  back into the input buffer without auto-sending.
+
+inputs:
+  editor:
+    type: string
+    required: false
+    description: >
+      Editor command overriding `$VISUAL` and `$EDITOR`. An empty string
+      disables the external editor. options.editor.
+  maxPasteChars:
+    type: number
+    required: false
+    description: >
+      Maximum character count accepted from the edited file; reuses the TUI
+      paste limit (options.maxPasteChars / KODR_MAX_PASTE_CHARS, default
+      200000).
+
+outputs:
+  text:
+    type: string
+    description: Edited prompt text placed into the TUI input buffer
+
+constraints:
+  - >
+    `Ctrl+G` (outside command approval and `Ctrl+R` history search) and
+    `/edit [seed]` suspend the TUI (leave the alternate screen and restore
+    terminal modes), open a temporary `prompt.md` file in the configured
+    editor, and restore the TUI when the editor exits.
+  - >
+    Editor precedence: `options.editor` (when provided; an empty string
+    disables it), then `process.env.VISUAL`, then `process.env.EDITOR`. When
+    none is configured, print a notice (`no editor configured -- set VISUAL or
+    EDITOR`) without leaving the alternate screen.
+  - >
+    Editor command strings with flags or quoted paths (e.g. `code --wait`,
+    `"my editor" --flag`) are split into executable and arguments and spawned
+    directly (`spawnSync` with `stdio: 'inherit'`), never through a shell.
+  - >
+    `Ctrl+G` seeds the temporary file with the current input buffer (with
+    collapsed paste placeholders expanded). `/edit` seeds it with the command
+    argument (or empty).
+  - >
+    Rejected while a run is active (`unavailable while a run is active`), so
+    an in-flight turn cannot write to the terminal while the editor owns it.
+  - >
+    On exit 0, CRLF and CR are normalized to LF, a single trailing newline
+    added by the editor is stripped, disallowed control characters are dropped
+    (preserving tabs and newlines), and the text replaces the input buffer with
+    the cursor at the end without auto-sending.
+  - >
+    If the edited result exceeds `maxPasteChars`, or if the editor fails to
+    spawn or exits non-zero / by signal, a notice is printed and the previous
+    draft is preserved.
+  - >
+    The temporary directory holding `prompt.md` is always deleted in a
+    `finally` block.
+  - >
+    During `Ctrl+R` history search, `Ctrl+G` still cancels the search
+    (specs/tui-history-search.yaml).
+
+tests:
+  unit:
+    - resolveEditor follows options.editor > VISUAL > EDITOR and treats an empty string option as disabled
+    - parseEditorCommand splits plain binaries, flags, and quoted paths without a shell
+    - normalizeEditedText normalizes CRLF/CR, strips one trailing newline, preserves internal newlines, and drops control characters
+    - runExternalEditor seeds prompt.md, reads back the edited text, and removes the temp directory
+    - runExternalEditor returns an error on non-zero exit, missing binary, or oversized text while still cleaning up the temp directory
+    - /edit returns effect=edit with optional seed text and is rejected while a run is active
+  integration:
+    - Ctrl+G in the running TUI suspends the alternate screen, seeds the draft into the editor, restores the screen, and updates the input without sending
+    - /edit opens the editor and loads the result into the input buffer
+    - non-zero editor exit prints a notice and preserves the previous draft
+    - missing editor prints a notice without leaving the alternate screen
+
+deliverables:
+  - src/tui-editor.mjs (editor resolution, command splitting, temp file + spawnSync)
+  - /edit in src/tui-commands.mjs and Ctrl+G / screen suspend-resume in src/tui.mjs
+  - test/tui-editor.test.mjs, test/tui-commands.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md
