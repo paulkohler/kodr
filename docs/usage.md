@@ -1,21 +1,33 @@
 # Using Kodr
 
-This guide covers everyday tasks after the [quick start](../README.md#quick-start).
-For all commands and flags, run `kodr --help`.
+This guide covers everyday tasks and Kodr's wider workflows after the
+[quick start](../README.md#quick-start). For every command and flag, run
+`kodr --help`.
 
+- [Choose a workflow](#choose-a-workflow)
 - [Install from source](#install-from-source)
 - [Run a task](#run-a-task)
 - [Verify and repair](#verify-and-repair)
 - [Continue a conversation](#continue-a-conversation)
-- [Give Kodr project instructions](#give-kodr-project-instructions)
+- [Project instructions, skills, and hooks](#project-instructions-skills-and-hooks)
 - [Command access and environment](#command-access-and-environment)
 - [Work toward a goal](#work-toward-a-goal)
-- [Other workflows](#other-workflows)
+- [Code review, unattended loops, and run management](#code-review-unattended-loops-and-run-management)
+
+## Choose a workflow
+
+| Workflow       | When to use it                                                               | Guide                               |
+| -------------- | ---------------------------------------------------------------------------- | ----------------------------------- |
+| `kodr "…"`     | Run one task, verify with tests, and exit (`--json` / `--events` for scripts) | [Run a task](#run-a-task)           |
+| `kodr tui`     | Iterate interactively with plan mode (`Shift+Tab`), `/undo`, `@` files, `!`  | [Terminal UI](tui.md)               |
+| `kodr goal "…"`| Keep iterating until tests pass and a read-only judge confirms the outcome   | [Work toward a goal](#work-toward-a-goal) |
+| `kodr loop`    | Work unattended through a `TASKS.md` checklist with per-task git commits     | [Unattended loops](loop.md)         |
+| `kodr acp`     | Drive Kodr from an ACP-compatible code editor over stdio                     | [Editor integration](acp.md)        |
 
 ## Install from source
 
-The [quick start](../README.md#quick-start) runs directly from a clone without
-installation. To also put that clone's `kodr` command on your PATH:
+The [quick start](../README.md#quick-start) can run directly from a clone
+without installation. To put that clone's `kodr` command on your `PATH`:
 
 ```bash
 git clone https://github.com/paulkohler/kodr.git
@@ -23,22 +35,19 @@ cd kodr
 npm run install-local
 ```
 
-If you already cloned the repository for the demo, just run
-`npm run install-local` from that checkout.
-
 This writes a shim to `~/.local/bin/kodr`; ensure `~/.local/bin` is on your
-`PATH`. The shim uses this checkout, so keep it in place. No `npm install`
-is required to run Kodr or its unit tests.
+`PATH`. Keep the checkout in place because the shim invokes it directly. No
+`npm install` or build step is needed to run Kodr or its unit tests.
 
-To customize the shim location:
+To customize the shim path or name:
 
 ```bash
 node bin/install-local.mjs --dir ./bin-local --name kodr-dev
 ```
 
-You can also run `node bin/kodr.mjs` from the checkout and pass
+You can also invoke `node bin/kodr.mjs` from the clone and pass
 `--cwd /path/to/your/project`. See [Contributing](../CONTRIBUTING.md) for
-optional development tools.
+optional development tools (`biome`, `tsc`).
 
 ## Run a task
 
@@ -50,25 +59,27 @@ kodr "add input validation to server.mjs"
 ```
 
 `kodr run "…"` is equivalent. Kodr reads workspace instructions, builds a
-file listing, and lets the model read, search, edit, and create files or run
-shell commands. It streams the model's response as it works.
+breadth-first file listing, and gives the model read, search, edit, write, and
+shell tools while streaming its output.
 
-The default is LM Studio on port 1234 with a loaded tool-capable model.
-See [Providers](providers.md) to select a model or use Ollama or OpenRouter.
+The default backend is LM Studio on port 1234. Use `--provider`, `--model`, or
+environment variables (`KODR_PROVIDER`, `KODR_MODEL`) to pick another model or
+use Ollama or OpenRouter — see [Providers](providers.md).
 
-For example, LM Studio lists Thinking Machines Lab's compact vision-language
-model as `thinkingmachines/inkling-2-mini`. To use it with Kodr, load it in
-LM Studio with the context length you want (for example, `1048576` tokens),
-then run:
+### Images and vision
+
+When pointing Kodr at a vision-capable model, enable `--vision` (or
+`KODR_VISION=1`) to expose the `view_image` tool:
 
 ```bash
-kodr "inspect the project and summarize its purpose" \
-  --model thinkingmachines/inkling-2-mini
+kodr "read the error in screenshot.png and fix the component" --vision
 ```
 
-LM Studio reports the context length the model is currently loaded with;
-Kodr uses the configured model ID for requests. The model can also be selected
-as the default with `KODR_MODEL=thinkingmachines/inkling-2-mini`.
+`--vision` is off by default because `/v1/models` does not reliably advertise
+vision capability. When enabled, the model can inspect `.jpg`/`.jpeg`, `.png`,
+`.gif`, and `.webp` files in the workspace up to 10 MB ([vision spec](../specs/vision.yaml)).
+
+### Output, colour, and cancellation
 
 ```bash
 kodr "fix the failing test" --quiet
@@ -76,37 +87,21 @@ kodr "add input validation" --cwd /path/to/your/project
 kodr "fix the failing test" --test "npm test" --json
 ```
 
-`--quiet` suppresses the live token stream. `--json` prints a machine-readable
-summary; `--events` streams JSON events for integrations. Inspect both
-`git diff` and `git status` after a run so you also notice new files.
+- `--quiet` suppresses live token output; `--json` prints one summary object on
+  stdout; `--events` streams newline-delimited JSON events (`specs/reporter.yaml`).
+- Kodr colours terminal output automatically and drops ANSI escapes when piped,
+  redirected, or when `NO_COLOR` is set so log monitors can grep cleanly
+  (`verify: pass`, `note kodr loop:`). Set `FORCE_COLOR=1` to keep colour in a
+  pipe (`less -R`). `kodr tui` is always coloured.
+- `Ctrl+C` aborts the active model request or running command gracefully; a
+  second `Ctrl+C` force-quits.
+- Any detached child process left running by a model-issued command is swept on
+  exit and reported on stderr; pass `--keep-orphans` when you want a started
+  process to stay alive.
 
-Kodr colours its own lines on a terminal. Piped or redirected (to `tee`, a log
-file, `grep`), or with `NO_COLOR` set, the same lines are plain text, so a
-monitor can grep for what the screen shows (`verify: pass`,
-`note kodr loop:`). Set `FORCE_COLOR=1` to keep colour through a pipe, for
-example into `less -R`. The `--tui` screen is always coloured.
-
-Use `--max-output-tokens 4096` (or `KODR_MAX_OUTPUT_TOKENS=4096`) to cap each
-model response. The default, `0`, keeps the provider's own default; explicit
-`0` also overrides the environment. The cap applies to builds, judges,
-reviewers, compaction, and memory calls. Reasoning may consume the allowance.
-
-A response ending with `finish_reason: "length"` is incomplete. Kodr retains
-its partial text and reasoning and requests a shorter complete response.
-None of that response's tool calls execute; they must be resent in full.
-Continuations consume `--max-tool-turns` and obey the time and cost budgets.
-Truncated compaction or memory output leaves existing history and memory
-intact. The request timeout remains a separate backstop.
-
-A model can also get stuck repeating one passage in its reasoning or reply.
-Kodr watches the stream and cuts a response off once the last 200 characters
-have appeared 8 times (non-overlapping) in the most recent 32768 characters,
-instead of letting it run to the request timeout. Tool-call arguments are
-never checked. The model is then told it was looping, shown how the
-repeated passage began, and asked to move on. After 2 looped replies in a
-row the run stops with `output-loop`. `KODR_MAX_OUTPUT_REPEATS` sets the
-repeat threshold (`0` turns the guard off) and `KODR_MAX_LOOPED_REPLIES`
-sets how many looped replies are tolerated.
+See [Timeouts and budgets](runs.md#timeouts-and-budgets) for
+`--max-output-tokens`, output-loop detection, `--max-tool-turns`, `--max-run-ms`,
+and `--max-cost-usd`.
 
 ## Verify and repair
 
@@ -117,13 +112,13 @@ kodr "refactor the auth module" --test "npm test"
 kodr "port the parser to the new API" --test "node --test" --heal-turns 5
 ```
 
-If files changed, Kodr runs the command. If it fails, Kodr feeds the failure
-back to the model for up to three repair turns by default. Without `--test`,
+If files changed or `run_command` ran, Kodr runs `--test` as the first `Stop`
+hook. When verification fails, Kodr feeds the failure output back to the model
+for up to three repair turns by default. Without `--test` (or a `Stop` hook),
 completion does not establish that tests pass.
 
-In scripts, a normal run exits nonzero if it fails to complete or verification
-fails. `--no-fail` overrides that behavior; use it only when your caller checks
-the result itself.
+In scripts, a run exits nonzero if it fails to complete or verification fails;
+`--no-fail` overrides that when your caller inspects `--json` directly.
 
 ## Continue a conversation
 
@@ -133,19 +128,23 @@ kodr "now add input validation" --continue last
 kodr "add pagination to the list endpoint" --continue last
 ```
 
-`last` selects the most recent saved run in the runs directory. You can also
-supply a transcript path. See the [worked TODO API example](../examples/todo-express.md).
+`last` picks the most recent saved run in `.kodr/runs/`, or pass a specific
+transcript path. See the [worked TODO API example](../examples/todo-express.md).
 
-For repeated follow-ups, `kodr tui` keeps the conversation going automatically.
-The [TUI guide](tui.md) covers command approval, cancellation, and slash commands.
+For interactive follow-ups, `kodr tui` continues the conversation
+automatically; see the [TUI guide](tui.md). To re-run a saved prompt fresh
+without prior history, run `kodr replay last`; to check aggregate pass and
+repair rates across saved runs, run `kodr stats`.
 
-Runs are saved to `.kodr/runs/` by default. Add `.kodr/` to your project's
-`.gitignore`. See [Run management](runs.md) for custom locations, replay,
-diagnostics, and compaction.
+Add `.kodr/` to your project's `.gitignore`. See [Run management](runs.md) for
+custom `--runs-dir` paths and context compaction.
 
-## Give Kodr project instructions
+## Project instructions, skills, and hooks
 
-Put project context in `KODR.md` or `AGENTS.md` at the project root:
+### Workspace instructions (`KODR.md` / `AGENTS.md`)
+
+Put repository conventions in `KODR.md` or `AGENTS.md` at the project root (first
+found wins; loaded into every system prompt):
 
 ```markdown
 # My project
@@ -155,73 +154,117 @@ Tests are in test/ and run with npm test.
 Follow the existing code style: no semicolons, single quotes.
 ```
 
-For lessons accumulated across runs, see [Memory](runs.md#memory).
-Workspace hooks and on-demand skills are described in
-[hooks](../specs/hooks.yaml) and [skills](../specs/skills.yaml). Skills are
-read from `.kodr/skills/`, `.agents/skills/`, and `.claude/skills/`, so a repo
-already set up for Claude Code works as-is. Run one directly with a slash
-command -- `kodr "/some-skill src/app.mjs"`, or `/some-skill src/app.mjs` in the TUI --
-and kodr sends the skill's instructions plus your arguments as the task
-([skill slash commands](../specs/skill-slash-commands.yaml)).
+For lessons learned across runs in `MEMORY.md`, see [Memory](runs.md#memory).
+
+### On-demand skills
+
+Skills live under `.kodr/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`,
+or `.claude/skills/<name>/SKILL.md` (`.kodr/skills` wins a name collision, so
+repos configured for Claude Code work out of the box):
+
+```markdown
+---
+name: api-endpoint
+description: Conventions for adding and testing HTTP routes
+---
+1. Validate inputs with the shared helper in src/validate.mjs.
+2. Add unit tests under test/ before finishing.
+```
+
+Kodr lists discovered skill names and descriptions in the prompt so the model
+can call `load_skill` when relevant, or you can invoke one directly with a slash
+command — `kodr "/api-endpoint POST /users"` or `/api-endpoint POST /users` in
+`kodr tui` — which sends the skill's full instructions plus your arguments
+([skills spec](../specs/skills.yaml),
+[skill slash commands](../specs/skill-slash-commands.yaml)).
+
+### Lifecycle hooks (`.kodr/hooks.json`)
+
+Configure deterministic shell commands around tool calls, session lifecycle,
+and completion in `.kodr/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [{ "name": "policy", "match": "run_command", "run": "./scripts/check-cmd.sh" }],
+    "PostToolUse": [{ "name": "format", "match": "write_file|edit_file", "run": "biome format --write \"$KODR_TOOL_FILE\"" }],
+    "Stop": [{ "name": "typecheck", "run": "npm run check:types" }]
+  }
+}
+```
+
+- `PreToolUse` / `PostToolUse` run before/after matching tools (`KODR_TOOL_NAME`,
+  `KODR_TOOL_ARGS`, `KODR_TOOL_FILE`, plus `KODR_TOOL_RESULT` on `PostToolUse`);
+  a non-zero `PreToolUse` exit denies the call.
+- `SessionStart` primes the conversation on exit 0; `SessionEnd` runs cleanup
+  after the transcript is saved.
+- `Stop` hooks run sequentially after `--test` when the workspace was touched
+  (or always with `"runWhenUnchanged": true`), triggering repair turns on failure.
+
+`.kodr/hooks.json` may be committed to a repository; hooks execute shell
+commands on your machine with the curated command environment described below
+([hooks spec](../specs/hooks.yaml)).
 
 ## Command access and environment
 
-File tools restrict paths to the workspace. Shell commands run with your user
-permissions and are not confined by those file-tool path checks. Environment
-filtering is not an operating-system sandbox.
+File tools restrict paths to the workspace. Shell commands (`run_command` and
+hooks) execute with your user permissions and are not confined by those file-tool
+path checks; environment filtering is not an operating-system sandbox.
 
-`run_command` and verification commands inherit a small environment allowlist:
-`PATH`, `HOME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, and `TZ`.
-To forward additional variables by name:
+Commands inherit a curated environment allowlist: `PATH`, `HOME`, `TMPDIR`,
+`LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TZ`, `GIT_AUTHOR_NAME`,
+`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, and `GIT_COMMITTER_EMAIL`. Forward
+additional variables by name:
 
 ```bash
 kodr "run the integration suite" --test "npm run test:int" --env API_BASE_URL,CI
 ```
 
-Kodr does not insert those variables' values directly into the model prompt.
-Commands can still print values into output the model sees, or read credentials
-from files accessible to your user.
+Kodr does not insert those variables' values directly into the model prompt,
+though commands can print output or read files accessible to your user. For OS
+or container sandboxing of unattended runs, see
+[OpenShell isolation](openshell-isolation.md).
 
-In the TUI, request approval before each model-issued shell command:
+In the TUI, request `y/N` approval before each model-issued `run_command`:
 
 ```bash
 kodr tui --approve-commands --test "npm test"
 ```
 
-This approval applies to `run_command`, not every file edit or your configured
-verification command. For a slow model-issued command, use
-`--command-timeout-ms`; see [Timeouts and budgets](runs.md#timeouts-and-budgets).
+This applies to `run_command`, not file edits or your `--test` command. For slow
+commands, use `--command-timeout-ms`
+([Timeouts and budgets](runs.md#timeouts-and-budgets)).
 
 ## Work toward a goal
 
-Use `kodr goal` when the desired outcome needs a model's assessment as well
-as your tests:
+Use `kodr goal` when completion needs a model's judgment as well as your tests:
 
 ```bash
 kodr goal "the /health route is documented in the README and has a test" \
   --test "node --test" --max-attempts 4
 ```
 
-Each attempt builds and verifies, then a read-only judge inspects the workspace.
-If the goal is not met, its feedback goes into the next attempt. The default
-cap is three attempts. The loop also stops when two consecutive attempts change no files.
-A build that ends in a transient provider error (a request timeout, a 5xx) is
-not judged: it waits `--retry-backoff-ms` and the next attempt runs, but it
-still spends an attempt, so a dead backend ends the goal.
-Ctrl-C or SIGTERM cancels an active attempt or retry wait. In `kodr loop`,
-a goal whose every build attempt errors stays unchecked for a later rerun;
-the JSON goal summary identifies this with `allErrored: true`.
+Each attempt runs a full build and verify cycle, then a read-only judge inspects
+the workspace and returns feedback into the next attempt if the goal is not met
+(default 3 attempts). The loop stops early if two consecutive attempts change no
+files. A build ending in a transient provider error (timeout or 5xx) waits
+`--retry-backoff-ms` without judging, spending an attempt; in `kodr loop`, a
+goal whose every attempt errors stays unchecked for rerun (`allErrored: true` in
+`--json`).
 
-A judge verdict without sufficient tool use cannot establish that the goal
-is met. This differs from the advisory grounding check used by
-[code review](review.md). With `--json`, the summary includes the outcome,
-attempts, verdicts, and usage. Exit status is zero only when the goal is met,
-unless `--no-fail` is set.
+`Ctrl+C` or `SIGTERM` cancels an active attempt or retry wait. A judge verdict
+must inspect the workspace with tools to count as grounded (differing from the
+advisory grounding check in [code review](review.md)). Exit status is zero only
+when met unless `--no-fail` is set.
 
-## Other workflows
+## Code review, unattended loops, and run management
 
-- [Terminal UI](tui.md): interactive sessions and slash commands.
-- [Code review](review.md): review findings and optional review gates.
-- [Unattended loops](loop.md): a committed checklist, retries, and per-task commits.
-- [Editor integration](acp.md): run Kodr through an ACP-speaking editor.
-- [Run management](runs.md): budgets, saved runs, diagnostics, and memory.
+- **Second-model review ([Code review](review.md)):** Add
+  `--review-model <id>` (and optionally `--fail-on-review`) to have another
+  model inspect the diff with read-only tools before finishing.
+- **Unattended checklists ([Unattended loops](loop.md)):** `kodr loop` works
+  through a committed `TASKS.md` file, committing each passing task and
+  reverting or parking failures.
+- **Budgets, compaction, and memory ([Run management](runs.md)):** Configure
+  context windows, `--max-cost-usd`, `--memory`, and `kodr consolidate`.
+- **IDE integration ([Editor integration](acp.md)):** Connect via `kodr acp`.

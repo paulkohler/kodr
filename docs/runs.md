@@ -68,6 +68,24 @@ read → edit → test cycle eats that quickly. If a task keeps stopping with
 `tool-limit`, raise the ceiling; the serialization itself is prompt-imposed,
 not a harness limit — the loop executes every native call in a message.
 
+Use `--max-output-tokens 4096` (or `KODR_MAX_OUTPUT_TOKENS=4096`) to cap each
+model response. The default, `0`, uses the provider's default; explicit `0` also
+overrides the environment. The cap applies to build, heal, review, judge,
+compaction, and memory calls, and reasoning tokens count against it. A response
+ending with `finish_reason: "length"` retains its partial text and reasoning,
+skips executing incomplete tool-call drafts, and asks for a shorter complete
+response (consuming `--max-tool-turns` and obeying time and cost budgets;
+truncated compaction or memory output leaves existing history and memory intact).
+
+The output-loop guard watches streamed text and reasoning (never tool-call
+arguments) and cuts a response off once the last 200 characters have appeared 8
+non-overlapping times in the most recent 32,768 characters, instead of waiting
+for the request timeout. Kodr shows the model how the repeated passage began and
+asks it to move on. `KODR_MAX_OUTPUT_REPEATS` sets the repeat threshold (`0`
+disables the guard) and `KODR_MAX_LOOPED_REPLIES` sets how many consecutive
+looped replies are tolerated before stopping with `output-loop` (default `2`, so
+it stops on the 3rd looped reply in a row; `0` stops on the 1st).
+
 On a hosted provider there's a third budget worth setting, in dollars:
 
 ```bash
