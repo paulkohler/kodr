@@ -14,6 +14,13 @@
       "quoteStyle": "single"
     }
   },
+  "markdown": {
+    "formatter": {
+      "enabled": true,
+      "proseWrap": "never",
+      "formatEmbeds": false
+    }
+  },
   "assist": {
     "enabled": true,
     "actions": {

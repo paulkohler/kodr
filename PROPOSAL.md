@@ -85,18 +85,18 @@ kodr/
 
 Every module has one job and exports a small surface:
 
-| Module            | Responsibility                     | Imports from                                                           |
-| ----------------- | ---------------------------------- | ---------------------------------------------------------------------- |
-| `cli.mjs`         | Parse args, call harness           | `harness`                                                              |
-| `harness.mjs`     | Orchestrate the loop               | `model`, `context`, `tools/index`, `apply`, `verify`, `heal`, `format` |
-| `model.mjs`       | HTTP to LM Studio                  | nothing internal                                                       |
-| `context.mjs`     | Build system prompt + file context | nothing internal                                                       |
-| `tools/index.mjs` | Registry, dispatch, schema         | individual tool modules                                                |
-| `tools/*.mjs`     | Individual tool implementations    | nothing internal                                                       |
-| `apply.mjs`       | Safe file writes                   | nothing internal                                                       |
-| `verify.mjs`      | Run verification commands          | nothing internal                                                       |
-| `heal.mjs`        | Repair loop                        | `model`, `format`                                                      |
-| `format.mjs`      | Terminal output                    | nothing internal                                                       |
+| Module | Responsibility | Imports from |
+| --- | --- | --- |
+| `cli.mjs` | Parse args, call harness | `harness` |
+| `harness.mjs` | Orchestrate the loop | `model`, `context`, `tools/index`, `apply`, `verify`, `heal`, `format` |
+| `model.mjs` | HTTP to LM Studio | nothing internal |
+| `context.mjs` | Build system prompt + file context | nothing internal |
+| `tools/index.mjs` | Registry, dispatch, schema | individual tool modules |
+| `tools/*.mjs` | Individual tool implementations | nothing internal |
+| `apply.mjs` | Safe file writes | nothing internal |
+| `verify.mjs` | Run verification commands | nothing internal |
+| `heal.mjs` | Repair loop | `model`, `format` |
+| `format.mjs` | Terminal output | nothing internal |
 
 Arrows only point down or sideways. No cycles. `harness.mjs` is the only module that touches more than two siblings.
 
