@@ -20,6 +20,7 @@ import {
   maxRepeatToolCycles,
   maxRepeatToolErrors,
   recoverTextToolCall,
+  resolveMaxToolTurns,
   runToolLoop,
 } from '../src/tool-loop.mjs';
 import { createToolRegistry } from '../src/tools/index.mjs';
@@ -399,6 +400,57 @@ describe('runToolLoop', () => {
     assert.equal(loop.stoppedReason, 'tool-limit');
     assert.equal(loop.toolTurns, 3);
     assert.equal(client.calls.length, 3);
+  });
+
+  it('resolveMaxToolTurns resolves option, then KODR_MAX_TOOL_TURNS, then MAX_TOOL_TURNS', () => {
+    const previous = process.env.KODR_MAX_TOOL_TURNS;
+    try {
+      delete process.env.KODR_MAX_TOOL_TURNS;
+      assert.equal(resolveMaxToolTurns(undefined), MAX_TOOL_TURNS);
+      assert.equal(resolveMaxToolTurns(null), MAX_TOOL_TURNS);
+      assert.equal(resolveMaxToolTurns(12), 12);
+
+      process.env.KODR_MAX_TOOL_TURNS = '75';
+      assert.equal(resolveMaxToolTurns(undefined), 75);
+      assert.equal(resolveMaxToolTurns(null), 75);
+      assert.equal(resolveMaxToolTurns(12), 12);
+
+      for (const bad of ['0', '-5', 'abc', '']) {
+        process.env.KODR_MAX_TOOL_TURNS = bad;
+        assert.equal(resolveMaxToolTurns(null), MAX_TOOL_TURNS);
+      }
+    } finally {
+      if (previous === undefined) {
+        delete process.env.KODR_MAX_TOOL_TURNS;
+      } else {
+        process.env.KODR_MAX_TOOL_TURNS = previous;
+      }
+    }
+  });
+
+  it('honors KODR_MAX_TOOL_TURNS when maxToolTurns is omitted or null', async () => {
+    const previous = process.env.KODR_MAX_TOOL_TURNS;
+    process.env.KODR_MAX_TOOL_TURNS = '2';
+    try {
+      const client = scriptedClient([toolCallTurn('list_files', {})]);
+      const loop = await runToolLoop({
+        client,
+        modelId: 'm',
+        messages: [],
+        tools: stubTools,
+        maxToolTurns: null,
+        maxRepeatToolCycles: 0,
+      });
+      assert.equal(loop.stoppedReason, 'tool-limit');
+      assert.equal(loop.toolTurns, 2);
+      assert.equal(client.calls.length, 2);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.KODR_MAX_TOOL_TURNS;
+      } else {
+        process.env.KODR_MAX_TOOL_TURNS = previous;
+      }
+    }
   });
 
   it('stops on the run budget before calling the model', async () => {

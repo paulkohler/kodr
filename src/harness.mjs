@@ -65,11 +65,11 @@ import { discoverSkills, expandSkillCommand } from './skills.mjs';
 import {
   isCostBudgetExceeded,
   isRunBudgetExceeded,
-  MAX_TOOL_TURNS,
   maxCostUsd,
   maxRepeatToolCycleLength,
   maxRepeatToolCycles,
   remainingRunBudgetMs,
+  resolveMaxToolTurns,
   runCancelled,
   runToolLoop,
 } from './tool-loop.mjs';
@@ -82,6 +82,7 @@ export {
   isRunBudgetExceeded,
   maxCostUsd,
   remainingRunBudgetMs,
+  resolveMaxToolTurns,
   runCancelled,
 };
 
@@ -289,12 +290,12 @@ export async function run(prompt, options) {
     testCommand,
     maxHealTurns = 3,
     maxRunMs = 0,
-    maxToolTurns = MAX_TOOL_TURNS,
     quiet = false,
     priorMessages,
     priorFilesChanged = [],
     envPassthrough = [],
   } = options;
+  const maxToolTurns = resolveMaxToolTurns(options.maxToolTurns);
   // Resolved once and threaded into every phase that can spend money, so the
   // ceiling bounds the run rather than each phase separately.
   const costCeilingUsd = maxCostUsd(options.maxCostUsd);

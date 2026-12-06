@@ -51,7 +51,7 @@ inputs:
       other limit here -- the interesting ceilings are cents.
   maxToolTurns:
     type: number
-    description: Response-turn ceiling for the loop, including truncated continuations, applied to both the main run and each heal turn (default 50, CLI --max-tool-turns); toolTurns counts actual tool turns only
+    description: Response-turn ceiling for the loop, including truncated continuations, applied to both the main run and each heal turn (default 50, CLI --max-tool-turns or KODR_MAX_TOOL_TURNS); toolTurns counts actual tool turns only
   heartbeatMs:
     type: number
     description: '"Still running" notice interval during Stop hooks and while waiting on a model response (default 30,000ms, 0 disables; KODR_HEARTBEAT_MS / CLI --heartbeat-ms)'
@@ -143,7 +143,7 @@ outputs:
 
 constraints:
   - Output truncation follows specs/output-limit.yaml across the main loop and all auxiliary phases
-  - The main run and the heal pass share one tool loop, limited to maxToolTurns (default 50, --max-tool-turns) to prevent runaway
+  - The main run and the heal pass share one tool loop, limited to maxToolTurns (default 50, --max-tool-turns / KODR_MAX_TOOL_TURNS) to prevent runaway
   - Optional maxRunMs stops between turns, caps tool and verification command timeouts, before healing, and during healing when the budget is exceeded
   - >
     commandTimeoutMs configures the run_command ceiling independently of the
@@ -344,6 +344,7 @@ tests:
       the client timeout is a hard ceiling: a per-call timeoutMs larger than it cannot exceed it
     - resolveRequestTimeoutMs resolves option, then KODR_REQUEST_TIMEOUT_MS, then the 10-minute default, ignoring non-positive values
     - a custom maxToolTurns overrides the default tool-turn ceiling
+    - resolveMaxToolTurns resolves explicit option, then KODR_MAX_TOOL_TURNS, then MAX_TOOL_TURNS
     - CLI --max-tool-turns is parsed and validated as a positive integer
     - CLI --heartbeat-ms is parsed and defaults to 30,000
     - the tool loop forwards heartbeatMs and onHeartbeat to the model client's chat call

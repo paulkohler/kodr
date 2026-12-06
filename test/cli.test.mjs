@@ -219,9 +219,85 @@ describe('parseArgs', () => {
     assert.equal(args.maxToolTurns, 60);
   });
 
-  it('defaults --max-tool-turns to 50', () => {
+  it('defaults --max-tool-turns to null so KODR_MAX_TOOL_TURNS can still take effect', () => {
     const args = parseArgs(['run', 'hi']);
-    assert.equal(args.maxToolTurns, 50);
+    assert.equal(args.maxToolTurns, null);
+  });
+
+  it('supports --flag=value and -p=value, preserving = inside values', () => {
+    const args = parseArgs([
+      'run',
+      '--max-tool-turns=120',
+      '--model=qwen/qwen4',
+      '--test=FOO=1 npm test',
+      '-p=fix it',
+    ]);
+    assert.equal(args.error, null);
+    assert.equal(args.maxToolTurns, 120);
+    assert.equal(args.model, 'qwen/qwen4');
+    assert.equal(args.test, 'FOO=1 npm test');
+    assert.equal(args.prompt, 'fix it');
+  });
+
+  it('ends option parsing at -- so prompts starting with - work', () => {
+    const args = parseArgs(['run', '--', '--not-a-flag']);
+    assert.equal(args.error, null);
+    assert.equal(args.command, 'run');
+    assert.equal(args.prompt, '--not-a-flag');
+  });
+
+  it('records an error for unknown flags, missing option values, and boolean =value', () => {
+    assert.match(
+      parseArgs(['run', 'hi', '--max-turns', '200']).error,
+      /Unknown option: --max-turns/,
+    );
+    assert.match(
+      parseArgs(['run', 'hi', '--unknown=1']).error,
+      /Unknown option: --unknown/,
+    );
+    assert.match(parseArgs(['run', 'hi', '-x']).error, /Unknown option: -x/);
+    assert.match(
+      parseArgs(['run', 'hi', '--max-tool-turns']).error,
+      /Option --max-tool-turns requires a value/,
+    );
+    assert.match(
+      parseArgs(['run', 'hi', '--model=']).error,
+      /Option --model requires a value/,
+    );
+    assert.match(
+      parseArgs(['run', 'hi', '--json=true']).error,
+      /Option --json does not take a value/,
+    );
+  });
+
+  it('rejects unknown flags, missing values, and invalid --max-tool-turns before running any command', async (t) => {
+    const notices = [];
+    t.mock.method(process.stderr, 'write', (text) => {
+      notices.push(text);
+      return true;
+    });
+    const originalExitCode = process.exitCode;
+    try {
+      for (const argv of [
+        ['run', 'hi', '--max-turns', '200'],
+        ['loop', '--unknown-flag'],
+        ['goal', 'ship it', '--max-tool-turns'],
+        ['tui', '--max-tool-turns=1.5'],
+        ['run', 'hi', '--max-tool-turns=0'],
+      ]) {
+        process.exitCode = undefined;
+        await main(argv);
+        assert.equal(process.exitCode, 1);
+      }
+      assert.equal(notices.length, 5);
+      assert.match(notices[0], /Unknown option: --max-turns/);
+      assert.match(notices[1], /Unknown option: --unknown-flag/);
+      assert.match(notices[2], /Option --max-tool-turns requires a value/);
+      assert.match(notices[3], /--max-tool-turns must be a positive integer/);
+      assert.match(notices[4], /--max-tool-turns must be a positive integer/);
+    } finally {
+      process.exitCode = originalExitCode;
+    }
   });
 
   it('parses successful tool-cycle limits and leaves env defaults reachable', () => {

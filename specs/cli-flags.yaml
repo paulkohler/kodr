@@ -1,0 +1,73 @@
+name: cli-flags
+status: implemented
+description: >
+  Strict CLI option parsing and KODR_MAX_TOOL_TURNS environment resolution.
+  During a cross-harness evaluation, passing `--max-tool-turns=200` (with an
+  inline `=`), a misspelled flag (`--max-turns 200`), or `KODR_MAX_TOOL_TURNS`
+  was silently ignored and the run kept the hardcoded 50-turn default instead
+  of applying the override or failing fast.
+
+  `parseArgs` now accepts both `--flag <value>` and `--flag=<value>` (and
+  `-p=<value>`), honors `--` to end option parsing, rejects unknown options,
+  missing option values, and `=<value>` on boolean flags before any command or
+  provider runs, and leaves `args.maxToolTurns` as `null` when omitted so
+  `resolveMaxToolTurns` can read `KODR_MAX_TOOL_TURNS`.
+
+inputs:
+  argv:
+    type: array
+    required: true
+    description: CLI argument tokens (`process.argv.slice(2)`)
+  KODR_MAX_TOOL_TURNS:
+    type: number
+    required: false
+    description: >
+      Environment fallback for the model-response turn ceiling (positive
+      integer; default 50). Overridden by an explicit --max-tool-turns flag or
+      options.maxToolTurns.
+
+outputs:
+  args:
+    type: object
+    description: >
+      Parsed CliArgs including `error` (string or null) and `maxToolTurns`
+      (positive integer or null when omitted).
+
+constraints:
+  - >
+    Every value-taking flag accepts both `--flag <value>` and `--flag=<value>`
+    (splitting on the first `=` so values containing `=`, such as
+    `--test=FOO=1 npm test` or URLs, stay intact). `-p=<value>` works the same
+    way.
+  - >
+    Boolean flags reject `=<value>` with `Option <flag> does not take a value.`
+    rather than silently ignoring the suffix.
+  - >
+    A value-taking flag with no value (`kodr run "hi" --max-tool-turns` or
+    `--model=`) sets `args.error` to `Option <flag> requires a value.` instead
+    of treating the flag as a positional argument or silently dropping it.
+  - >
+    Any unrecognized `-*` or `--*` token before `--` (other than bare `-`) sets
+    `args.error` to `Unknown option: <arg>`. `dispatch()` prints `args.error`
+    to stderr in a single write and exits 1 before any subcommand or provider
+    runs (`--help`/`-h` and `--version`/`-v` still win).
+  - >
+    `--` ends option parsing so every subsequent token is treated strictly as a
+    positional argument, allowing prompts that start with `-`.
+  - >
+    `resolveMaxToolTurns(option)` in `src/tool-loop.mjs` resolves an explicit
+    positive integer option first, then positive integer `KODR_MAX_TOOL_TURNS`,
+    then `MAX_TOOL_TURNS` (50). `parseArgs` defaults `maxToolTurns` to `null`
+    so `KODR_MAX_TOOL_TURNS` reaches the resolver, and `dispatch()` validates
+    `--max-tool-turns` as a positive integer (rejecting fractions like `1.5`)
+    across all commands (`run`, `tui`, `goal`, `loop`, `acp`).
+
+tests:
+  unit:
+    - parseArgs supports --flag=value and -p=value, preserving = inside values
+    - parseArgs ends option parsing at -- so prompts starting with - work
+    - parseArgs records an error for unknown flags, missing option values, and boolean =value
+    - dispatch rejects unknown flags, missing values, and invalid --max-tool-turns before running any command
+    - parseArgs defaults --max-tool-turns to null so KODR_MAX_TOOL_TURNS can still take effect
+    - resolveMaxToolTurns resolves option, then KODR_MAX_TOOL_TURNS, then MAX_TOOL_TURNS, ignoring invalid env values
+    - runToolLoop honors KODR_MAX_TOOL_TURNS when maxToolTurns is omitted or null

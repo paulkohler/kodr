@@ -62,7 +62,6 @@ import {
   sweepDetachedChildren,
 } from './shell.mjs';
 import { computeStats, loadRunRecords } from './stats.mjs';
-import { MAX_TOOL_TURNS } from './tool-loop.mjs';
 
 const RUN_RECORD_FILENAME =
   /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-[0-9a-f]{8})?\.json$/i;
@@ -85,7 +84,7 @@ const RUN_RECORD_FILENAME =
  * @property {number} healTurns
  * @property {number} maxRunMs
  * @property {number|null} maxCostUsd
- * @property {number} maxToolTurns
+ * @property {number|null} maxToolTurns
  * @property {number|null} maxRepeatToolErrors
  * @property {number|null} maxRepeatToolCycles
  * @property {number|null} maxRepeatToolCycleLength
@@ -133,6 +132,7 @@ const RUN_RECORD_FILENAME =
  * @property {boolean} noFail
  * @property {boolean} help
  * @property {boolean} version
+ * @property {string|null} error
  */
 
 /** @typedef {import('./harness.mjs').RunResult} RunResult */
@@ -177,6 +177,12 @@ async function dispatch(args) {
     return;
   }
 
+  if (args.error) {
+    process.stderr.write(`${args.error}\n`);
+    process.exitCode = 1;
+    return;
+  }
+
   if (
     args.maxOutputTokens !== null &&
     (!Number.isSafeInteger(args.maxOutputTokens) || args.maxOutputTokens < 0)
@@ -184,6 +190,15 @@ async function dispatch(args) {
     process.stderr.write(
       '--max-output-tokens must be a non-negative safe integer.\n',
     );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (
+    args.maxToolTurns !== null &&
+    (!Number.isInteger(args.maxToolTurns) || args.maxToolTurns < 1)
+  ) {
+    process.stderr.write('--max-tool-turns must be a positive integer.\n');
     process.exitCode = 1;
     return;
   }
@@ -260,11 +275,6 @@ async function dispatch(args) {
     (!Number.isFinite(args.maxCostUsd) || args.maxCostUsd < 0)
   ) {
     process.stderr.write('--max-cost-usd must be a non-negative number.\n');
-    process.exitCode = 1;
-    return;
-  }
-  if (!Number.isInteger(args.maxToolTurns) || args.maxToolTurns < 1) {
-    process.stderr.write('--max-tool-turns must be a positive integer.\n');
     process.exitCode = 1;
     return;
   }
@@ -939,7 +949,9 @@ export function parseArgs(argv) {
     // null (not 0) so KODR_MAX_COST_USD still reaches maxCostUsd()'s resolver
     // when the flag isn't passed -- same reasoning as maxRepeatToolErrors.
     maxCostUsd: null,
-    maxToolTurns: MAX_TOOL_TURNS,
+    // null (not MAX_TOOL_TURNS) so KODR_MAX_TOOL_TURNS still reaches
+    // resolveMaxToolTurns() when --max-tool-turns isn't passed (specs/cli-flags.yaml).
+    maxToolTurns: null,
     // null (not a number) so the KODR_MAX_REPEAT_TOOL_ERRORS env var still
     // reaches the resolver when the flag isn't passed -- a numeric default here
     // would always win over it (see maxRepeatToolErrors in tool-loop.mjs).
@@ -1016,350 +1028,69 @@ export function parseArgs(argv) {
     noFail: false,
     help: false,
     version: false,
+    error: null,
   };
 
+  let positionalOnly = false;
   let i = 0;
   while (i < argv.length) {
     const arg = argv[i];
 
-    if (arg === '--help' || arg === '-h') {
-      args.help = true;
-      i++;
-      continue;
-    }
-    if (arg === '--version' || arg === '-v') {
-      args.version = true;
-      i++;
-      continue;
-    }
-    if (arg === '--quiet' || arg === '-q') {
-      args.quiet = true;
-      i++;
-      continue;
-    }
-    if (arg === '--cwd' && argv[i + 1]) {
-      args.cwd = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--provider' && argv[i + 1]) {
-      args.provider = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--base-url' && argv[i + 1]) {
-      args.baseUrl = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--model' && argv[i + 1]) {
-      args.model = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--reasoning') {
-      args.reasoning = true;
-      i++;
-      continue;
-    }
-    if (arg === '--vision') {
-      args.vision = true;
-      i++;
-      continue;
-    }
-    if (arg === '--keep-orphans') {
-      args.keepOrphans = true;
-      i++;
-      continue;
-    }
-    if (arg === '--sweep-grace-ms' && argv[i + 1]) {
-      args.sweepGraceMs = Number(argv[i + 1]);
-      i += 2;
-      continue;
-    }
-    if (arg === '--openrouter-no-zdr') {
-      args.openrouterNoZdr = true;
-      i++;
-      continue;
-    }
-    if (arg === '--openrouter-allow-data-collection') {
-      args.openrouterAllowDataCollection = true;
-      i++;
-      continue;
-    }
-    if (arg === '--openrouter-provider-only' && argv[i + 1]) {
-      args.openrouterProviderOnly = parseEnvNames(argv[++i]);
-      i++;
-      continue;
-    }
-    if (arg === '--cache') {
-      args.cache = true;
-      i++;
-      continue;
-    }
-    if (arg === '--no-cache') {
-      args.cache = false;
-      i++;
-      continue;
-    }
-    if (arg === '--test' && argv[i + 1]) {
-      args.test = argv[++i];
-      i++;
-      continue;
-    }
-    if ((arg === '--prompt' || arg === '-p') && argv[i + 1]) {
-      args.prompt = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--heal-turns' && argv[i + 1]) {
-      args.healTurns = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-run-ms' && argv[i + 1]) {
-      args.maxRunMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-cost-usd' && argv[i + 1]) {
-      args.maxCostUsd = Number.parseFloat(argv[++i]);
-      i++;
-      continue;
-    }
-    if (arg === '--max-tool-turns' && argv[i + 1]) {
-      args.maxToolTurns = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-attempts' && argv[i + 1]) {
-      args.maxAttempts = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--tasks' && argv[i + 1]) {
-      args.tasksFile = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--goal-max-attempts' && argv[i + 1]) {
-      args.goalMaxAttempts = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--retry-backoff-ms' && argv[i + 1]) {
-      args.retryBackoffMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--reset-paths' && argv[i + 1]) {
-      args.resetPaths.push(argv[++i]);
-      i++;
-      continue;
-    }
-    if (arg === '--stop-on-park') {
-      args.stopOnPark = true;
-      i++;
-      continue;
-    }
-    if (arg === '--no-stop-on-park') {
-      args.stopOnPark = false;
-      i++;
-      continue;
-    }
-    if (arg === '--max-loop-ms' && argv[i + 1]) {
-      args.maxLoopMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-loop-cost' && argv[i + 1]) {
-      args.maxLoopCost = Number.parseFloat(argv[++i]);
-      i++;
-      continue;
-    }
-    if (arg === '--max-tasks' && argv[i + 1]) {
-      args.maxTasks = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-repeat-tool-errors' && argv[i + 1]) {
-      args.maxRepeatToolErrors = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-repeat-tool-cycles' && argv[i + 1]) {
-      args.maxRepeatToolCycles = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-repeat-tool-cycle-length' && argv[i + 1]) {
-      args.maxRepeatToolCycleLength = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--max-output-tokens') {
-      args.maxOutputTokens = Number(argv[i + 1]);
-      i += 2;
-      continue;
-    }
-    if (arg === '--request-timeout-ms' && argv[i + 1]) {
-      args.requestTimeoutMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--command-timeout-ms' && argv[i + 1]) {
-      args.commandTimeoutMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--heartbeat-ms' && argv[i + 1]) {
-      args.heartbeatMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--incident-heartbeat-ms' && argv[i + 1]) {
-      args.incidentHeartbeatMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--model-retries' && argv[i + 1]) {
-      args.modelRetries = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--context-window' && argv[i + 1]) {
-      args.contextWindow = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--review-model' && argv[i + 1]) {
-      args.reviewModel = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--review-context-window' && argv[i + 1]) {
-      args.reviewContextWindow = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--fail-on-review') {
-      args.failOnReview = true;
-      i++;
-      continue;
-    }
-    if (arg === '--review-provider' && argv[i + 1]) {
-      args.reviewProvider = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--review-base-url' && argv[i + 1]) {
-      args.reviewBaseUrl = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--review-swap') {
-      args.reviewSwap = true;
-      i++;
-      continue;
-    }
-    if (arg === '--no-review-swap') {
-      args.reviewSwap = false;
-      i++;
-      continue;
-    }
-    if (arg === '--review-min-tool-calls' && argv[i + 1]) {
-      args.reviewMinToolCalls = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--review-max-tool-turns' && argv[i + 1]) {
-      args.reviewMaxToolTurns = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--env' && argv[i + 1]) {
-      args.env = parseEnvNames(argv[++i]);
-      i++;
-      continue;
-    }
-    if (arg === '--continue' && argv[i + 1]) {
-      args.continue = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--runs-dir' && argv[i + 1]) {
-      args.runsDir = argv[++i];
-      i++;
-      continue;
-    }
-    if (arg === '--no-save') {
-      args.noSave = true;
-      i++;
-      continue;
-    }
-    if (arg === '--raw-then-fix-commits') {
-      args.rawThenFixCommits = true;
-      i++;
-      continue;
-    }
-    if (arg === '--commit-timeout-ms' && argv[i + 1]) {
-      args.commitTimeoutMs = parseInt(argv[++i], 10);
-      i++;
-      continue;
-    }
-    if (arg === '--memory') {
-      args.memory = true;
-      i++;
-      continue;
-    }
-    if (arg === '--memory-auto-apply') {
-      args.memoryAutoApply = true;
-      i++;
-      continue;
-    }
-    if (arg === '--apply') {
-      args.apply = true;
-      i++;
-      continue;
-    }
-    if (arg === '--json') {
-      args.json = true;
-      i++;
-      continue;
-    }
-    if (arg === '--events') {
-      args.events = true;
-      i++;
-      continue;
-    }
-    if (arg === '--tui') {
-      args.tui = true;
-      i++;
-      continue;
-    }
-    if (arg === '--approve-commands') {
-      args.approveCommands = true;
-      i++;
-      continue;
-    }
-    if (arg === '--no-fail') {
-      args.noFail = true;
-      i++;
-      continue;
-    }
-    if (arg === '--debug') {
-      args.debug = true;
+    if (positionalOnly) {
+      capturePositional(args, arg);
       i++;
       continue;
     }
 
-    // Positional: first is command, second is prompt
-    if (!args.command) {
-      args.command = arg;
-    } else if (!args.prompt) {
-      args.prompt = arg;
+    if (arg === '--') {
+      positionalOnly = true;
+      i++;
+      continue;
     }
 
+    const eq = arg.indexOf('=');
+    if (eq > 0 && (arg.startsWith('--') || arg.startsWith('-p='))) {
+      const flag = arg.slice(0, eq);
+      const value = arg.slice(eq + 1);
+      if (BOOLEAN_FLAGS.has(flag)) {
+        recordArgError(args, `Option ${flag} does not take a value.`);
+      } else if (VALUE_FLAGS.has(flag)) {
+        if (value === '') {
+          recordArgError(args, `Option ${flag} requires a value.`);
+        } else {
+          applyValueFlag(args, flag, value);
+        }
+      } else {
+        recordArgError(args, `Unknown option: ${flag}`);
+      }
+      i++;
+      continue;
+    }
+
+    if (BOOLEAN_FLAGS.has(arg)) {
+      applyBooleanFlag(args, arg);
+      i++;
+      continue;
+    }
+
+    if (VALUE_FLAGS.has(arg)) {
+      if (i + 1 >= argv.length) {
+        recordArgError(args, `Option ${arg} requires a value.`);
+        i++;
+        continue;
+      }
+      applyValueFlag(args, arg, argv[i + 1]);
+      i += 2;
+      continue;
+    }
+
+    if (arg.startsWith('-') && arg !== '-') {
+      recordArgError(args, `Unknown option: ${arg}`);
+      i++;
+      continue;
+    }
+
+    capturePositional(args, arg);
     i++;
   }
 
@@ -1404,6 +1135,468 @@ export function parseArgs(argv) {
   }
 
   return args;
+}
+
+const BOOLEAN_FLAGS = new Map([
+  [
+    '--help',
+    (a) => {
+      a.help = true;
+    },
+  ],
+  [
+    '-h',
+    (a) => {
+      a.help = true;
+    },
+  ],
+  [
+    '--version',
+    (a) => {
+      a.version = true;
+    },
+  ],
+  [
+    '-v',
+    (a) => {
+      a.version = true;
+    },
+  ],
+  [
+    '--quiet',
+    (a) => {
+      a.quiet = true;
+    },
+  ],
+  [
+    '-q',
+    (a) => {
+      a.quiet = true;
+    },
+  ],
+  [
+    '--reasoning',
+    (a) => {
+      a.reasoning = true;
+    },
+  ],
+  [
+    '--vision',
+    (a) => {
+      a.vision = true;
+    },
+  ],
+  [
+    '--keep-orphans',
+    (a) => {
+      a.keepOrphans = true;
+    },
+  ],
+  [
+    '--openrouter-no-zdr',
+    (a) => {
+      a.openrouterNoZdr = true;
+    },
+  ],
+  [
+    '--openrouter-allow-data-collection',
+    (a) => {
+      a.openrouterAllowDataCollection = true;
+    },
+  ],
+  [
+    '--cache',
+    (a) => {
+      a.cache = true;
+    },
+  ],
+  [
+    '--no-cache',
+    (a) => {
+      a.cache = false;
+    },
+  ],
+  [
+    '--stop-on-park',
+    (a) => {
+      a.stopOnPark = true;
+    },
+  ],
+  [
+    '--no-stop-on-park',
+    (a) => {
+      a.stopOnPark = false;
+    },
+  ],
+  [
+    '--fail-on-review',
+    (a) => {
+      a.failOnReview = true;
+    },
+  ],
+  [
+    '--review-swap',
+    (a) => {
+      a.reviewSwap = true;
+    },
+  ],
+  [
+    '--no-review-swap',
+    (a) => {
+      a.reviewSwap = false;
+    },
+  ],
+  [
+    '--no-save',
+    (a) => {
+      a.noSave = true;
+    },
+  ],
+  [
+    '--raw-then-fix-commits',
+    (a) => {
+      a.rawThenFixCommits = true;
+    },
+  ],
+  [
+    '--memory',
+    (a) => {
+      a.memory = true;
+    },
+  ],
+  [
+    '--memory-auto-apply',
+    (a) => {
+      a.memoryAutoApply = true;
+    },
+  ],
+  [
+    '--apply',
+    (a) => {
+      a.apply = true;
+    },
+  ],
+  [
+    '--json',
+    (a) => {
+      a.json = true;
+    },
+  ],
+  [
+    '--events',
+    (a) => {
+      a.events = true;
+    },
+  ],
+  [
+    '--tui',
+    (a) => {
+      a.tui = true;
+    },
+  ],
+  [
+    '--approve-commands',
+    (a) => {
+      a.approveCommands = true;
+    },
+  ],
+  [
+    '--no-fail',
+    (a) => {
+      a.noFail = true;
+    },
+  ],
+  [
+    '--debug',
+    (a) => {
+      a.debug = true;
+    },
+  ],
+]);
+
+const VALUE_FLAGS = new Map([
+  [
+    '--cwd',
+    (a, v) => {
+      a.cwd = v;
+    },
+  ],
+  [
+    '--provider',
+    (a, v) => {
+      a.provider = v;
+    },
+  ],
+  [
+    '--base-url',
+    (a, v) => {
+      a.baseUrl = v;
+    },
+  ],
+  [
+    '--model',
+    (a, v) => {
+      a.model = v;
+    },
+  ],
+  [
+    '--sweep-grace-ms',
+    (a, v) => {
+      a.sweepGraceMs = Number(v);
+    },
+  ],
+  [
+    '--openrouter-provider-only',
+    (a, v) => {
+      a.openrouterProviderOnly = parseEnvNames(v);
+    },
+  ],
+  [
+    '--test',
+    (a, v) => {
+      a.test = v;
+    },
+  ],
+  [
+    '--prompt',
+    (a, v) => {
+      a.prompt = v;
+    },
+  ],
+  [
+    '-p',
+    (a, v) => {
+      a.prompt = v;
+    },
+  ],
+  [
+    '--heal-turns',
+    (a, v) => {
+      a.healTurns = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-run-ms',
+    (a, v) => {
+      a.maxRunMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-cost-usd',
+    (a, v) => {
+      a.maxCostUsd = Number.parseFloat(v);
+    },
+  ],
+  [
+    '--max-tool-turns',
+    (a, v) => {
+      a.maxToolTurns = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-attempts',
+    (a, v) => {
+      a.maxAttempts = parseStrictInt(v);
+    },
+  ],
+  [
+    '--tasks',
+    (a, v) => {
+      a.tasksFile = v;
+    },
+  ],
+  [
+    '--goal-max-attempts',
+    (a, v) => {
+      a.goalMaxAttempts = parseStrictInt(v);
+    },
+  ],
+  [
+    '--retry-backoff-ms',
+    (a, v) => {
+      a.retryBackoffMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--reset-paths',
+    (a, v) => {
+      a.resetPaths.push(v);
+    },
+  ],
+  [
+    '--max-loop-ms',
+    (a, v) => {
+      a.maxLoopMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-loop-cost',
+    (a, v) => {
+      a.maxLoopCost = Number.parseFloat(v);
+    },
+  ],
+  [
+    '--max-tasks',
+    (a, v) => {
+      a.maxTasks = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-repeat-tool-errors',
+    (a, v) => {
+      a.maxRepeatToolErrors = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-repeat-tool-cycles',
+    (a, v) => {
+      a.maxRepeatToolCycles = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-repeat-tool-cycle-length',
+    (a, v) => {
+      a.maxRepeatToolCycleLength = parseStrictInt(v);
+    },
+  ],
+  [
+    '--max-output-tokens',
+    (a, v) => {
+      a.maxOutputTokens = Number(v);
+    },
+  ],
+  [
+    '--request-timeout-ms',
+    (a, v) => {
+      a.requestTimeoutMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--command-timeout-ms',
+    (a, v) => {
+      a.commandTimeoutMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--heartbeat-ms',
+    (a, v) => {
+      a.heartbeatMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--incident-heartbeat-ms',
+    (a, v) => {
+      a.incidentHeartbeatMs = parseStrictInt(v);
+    },
+  ],
+  [
+    '--model-retries',
+    (a, v) => {
+      a.modelRetries = parseStrictInt(v);
+    },
+  ],
+  [
+    '--context-window',
+    (a, v) => {
+      a.contextWindow = parseStrictInt(v);
+    },
+  ],
+  [
+    '--review-model',
+    (a, v) => {
+      a.reviewModel = v;
+    },
+  ],
+  [
+    '--review-context-window',
+    (a, v) => {
+      a.reviewContextWindow = parseStrictInt(v);
+    },
+  ],
+  [
+    '--review-provider',
+    (a, v) => {
+      a.reviewProvider = v;
+    },
+  ],
+  [
+    '--review-base-url',
+    (a, v) => {
+      a.reviewBaseUrl = v;
+    },
+  ],
+  [
+    '--review-min-tool-calls',
+    (a, v) => {
+      a.reviewMinToolCalls = parseStrictInt(v);
+    },
+  ],
+  [
+    '--review-max-tool-turns',
+    (a, v) => {
+      a.reviewMaxToolTurns = parseStrictInt(v);
+    },
+  ],
+  [
+    '--env',
+    (a, v) => {
+      a.env = parseEnvNames(v);
+    },
+  ],
+  [
+    '--continue',
+    (a, v) => {
+      a.continue = v;
+    },
+  ],
+  [
+    '--runs-dir',
+    (a, v) => {
+      a.runsDir = v;
+    },
+  ],
+  [
+    '--commit-timeout-ms',
+    (a, v) => {
+      a.commitTimeoutMs = parseStrictInt(v);
+    },
+  ],
+]);
+
+function applyBooleanFlag(args, flag) {
+  const apply = BOOLEAN_FLAGS.get(flag);
+  if (apply) {
+    apply(args);
+  }
+}
+
+function applyValueFlag(args, flag, value) {
+  const apply = VALUE_FLAGS.get(flag);
+  if (apply) {
+    apply(args, value);
+  }
+}
+
+function capturePositional(args, token) {
+  if (!args.command) {
+    args.command = token;
+  } else if (!args.prompt) {
+    args.prompt = token;
+  }
+}
+
+function recordArgError(args, message) {
+  if (!args.error) {
+    args.error = message;
+  }
+}
+
+function parseStrictInt(raw) {
+  const trimmed = raw.trim();
+  if (!/^-?\d+$/.test(trimmed)) {
+    return Number.NaN;
+  }
+  return Number(trimmed);
 }
 
 function printHelp() {
@@ -1467,7 +1660,7 @@ Options:
                                   Ollama report no cost, so it is inert there. A backstop for
                                   one runaway run; set an account-level cap as well.
   --max-tool-turns <n>            Model-response ceiling per loop, including truncated
-                                  continuations (default: 50)
+                                  continuations (default: 50, or KODR_MAX_TOOL_TURNS)
   --max-repeat-tool-errors <n>    Stop after the same tool call fails this many times in a
                                   row (default: 3, or KODR_MAX_REPEAT_TOOL_ERRORS; 0 disables)
   --max-repeat-tool-cycles <n>    Stop after this many repeats of a successful call cycle

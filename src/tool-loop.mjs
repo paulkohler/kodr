@@ -28,6 +28,24 @@ import {
 } from './tool-recovery.mjs';
 
 export const MAX_TOOL_TURNS = 50;
+
+/**
+ * Response-turn ceiling per tool loop. Resolved from an explicit positive
+ * integer option, then KODR_MAX_TOOL_TURNS, then MAX_TOOL_TURNS (50)
+ * (specs/cli-flags.yaml).
+ * @param {number|null} [option]
+ * @returns {number}
+ */
+export function resolveMaxToolTurns(option) {
+  if (Number.isInteger(option) && option > 0) {
+    return option;
+  }
+  const fromEnv = Number.parseInt(process.env.KODR_MAX_TOOL_TURNS || '', 10);
+  if (Number.isInteger(fromEnv) && fromEnv > 0) {
+    return fromEnv;
+  }
+  return MAX_TOOL_TURNS;
+}
 export const DEFAULT_MAX_REPEAT_TOOL_CYCLES = 2;
 /** Consecutive empty replies the loop answers before stopping (specs/harness.yaml). */
 export const DEFAULT_MAX_EMPTY_REPLIES = 2;
@@ -287,7 +305,8 @@ export function isCostBudgetExceeded(spentUsd, ceilingUsd) {
 export async function runToolLoop(params) {
   const { client, modelId, messages, tools } = params;
   const { reporter = createNullReporter() } = params;
-  const { startedAt, maxRunMs = 0, maxToolTurns = MAX_TOOL_TURNS } = params;
+  const { startedAt, maxRunMs = 0 } = params;
+  const maxToolTurns = resolveMaxToolTurns(params.maxToolTurns);
   const { contextWindow = 0, compactThreshold = COMPACTION_THRESHOLD } = params;
   const { heartbeatMs = 0, onHeartbeat, onDebug, signal } = params;
   // Resolved (not destructured) so KODR_MAX_COST_USD still reaches callers
