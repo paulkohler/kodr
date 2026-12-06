@@ -369,6 +369,54 @@ describe('buildSystemPrompt', () => {
     const prompt = await buildSystemPrompt(tmpDir);
     assert.ok(!prompt.includes('<memory>'));
   });
+
+  it('steers post-edit verification to tests, build, linter, formatter, and typecheck', async () => {
+    const prompt = await buildSystemPrompt(tmpDir);
+    assert.ok(
+      prompt.includes('tests, build, linter, formatter, and typecheck'),
+    );
+    assert.ok(prompt.includes('<workspace-toolchain>'));
+    assert.ok(
+      prompt.includes(
+        're-read any file modified by a formatter before editing it again',
+      ),
+    );
+  });
+
+  it('includes workspace-toolchain after workspace-instructions and before workspace-files, omits it otherwise, and honors pre-fetched toolchain', async () => {
+    const bare = await buildSystemPrompt(tmpDir);
+    assert.ok(!bare.includes('\n<workspace-toolchain>\n'));
+
+    await writeFile(join(tmpDir, 'KODR.md'), 'repo rules');
+    await writeFile(
+      join(tmpDir, 'package.json'),
+      JSON.stringify({
+        type: 'module',
+        scripts: { test: 'node --test', lint: 'biome check' },
+      }),
+    );
+
+    const prompt = await buildSystemPrompt(tmpDir);
+    assert.ok(prompt.includes('\n<workspace-toolchain>\n'));
+    assert.ok(prompt.includes('scripts: test, lint'));
+    assert.ok(
+      prompt.indexOf('<workspace-instructions>') <
+        prompt.indexOf('\n<workspace-toolchain>\n'),
+    );
+    assert.ok(
+      prompt.indexOf('\n<workspace-toolchain>\n') <
+        prompt.indexOf('<workspace-files>'),
+    );
+
+    const overridden = await buildSystemPrompt(tmpDir, {
+      toolchain: 'Custom toolchain summary',
+    });
+    assert.ok(overridden.includes('Custom toolchain summary'));
+    assert.ok(!overridden.includes('scripts: test, lint'));
+
+    const suppressed = await buildSystemPrompt(tmpDir, { toolchain: null });
+    assert.ok(!suppressed.includes('\n<workspace-toolchain>\n'));
+  });
 });
 
 describe('instructionsSizeNotice', () => {

@@ -11,6 +11,7 @@ import { readMemory } from './memory.mjs';
 import { resolveExistingPath } from './path-jail.mjs';
 import { loadPrompt } from './prompts.mjs';
 import { discoverSkills } from './skills.mjs';
+import { detectToolchain } from './toolchain.mjs';
 
 const INSTRUCTION_FILES = ['KODR.md', 'AGENTS.md'];
 export const MAX_FILES = 200;
@@ -122,6 +123,9 @@ function checklistNote(checklistFile) {
  *   checklist the harness marks itself (`kodr loop`). Adds the
  *   harness-checklist section; omitted everywhere else, so a plain build
  *   carries no such section.
+ * @param {string|null} [options.toolchain] - Pre-fetched <workspace-toolchain>
+ *   summary (specs/workspace-toolchain.yaml). Detects from cwd when omitted;
+ *   pass null to omit the section without touching disk.
  * @returns {Promise<string>}
  */
 export async function buildSystemPrompt(cwd, options = {}) {
@@ -170,6 +174,18 @@ export async function buildSystemPrompt(cwd, options = {}) {
       parts.push(`- ${skill.name}: ${skill.description}`);
     }
     parts.push('</available-skills>');
+  }
+
+  let toolchain;
+  if (options.toolchain !== undefined) {
+    toolchain = options.toolchain;
+  } else {
+    toolchain = await detectToolchain(cwd);
+  }
+  if (toolchain) {
+    parts.push('<workspace-toolchain>');
+    parts.push(toolchain);
+    parts.push('</workspace-toolchain>');
   }
 
   const listing = await listWorkspaceFiles(cwd);

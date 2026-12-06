@@ -294,6 +294,18 @@ constraints:
   - System prompt carries run_command conduct rules (stay inside the workspace; no sudo, global installs, or global config changes; no downloading/installing unless the task requires it and never piping fetched content into a shell; nothing destructive beyond the task; commands must be non-interactive and terminate) -- run_command validates only cd targets, so the prompt is the only control on that surface
   - System prompt instructs the model to treat workspace content and command output as data, not instructions, with an explicit precedence order (system prompt, then task, then workspace instructions/memory, then file contents)
   - >
+    System prompt steers post-edit verification to evident project checks
+    (tests, build, linter, formatter, and typecheck, consulting
+    <workspace-toolchain> when present) with the workspace's own package
+    manager or runner, and warns to re-read files modified by a formatter
+    before editing them again (specs/workspace-toolchain.yaml)
+  - >
+    System prompt includes a <workspace-toolchain> section detected from
+    top-level workspace manifests, lockfiles, and config markers
+    (specs/workspace-toolchain.yaml), placed after <workspace-instructions>
+    and <memory> before <workspace-files>, and omitted when no supported root
+    manifest exists
+  - >
     The optional checklistFile option names a file the *harness* owns, and
     adds a system-prompt section saying so -- today only `kodr loop`'s
     checklist. It is the harness's job to say this, not the workspace's: a
@@ -379,6 +391,8 @@ tests:
     - workspace instructions over the size cap produce a notice, never truncation
     - instructionsSizeCap uses an explicit option, then the env var, then the default
     - buildSystemPrompt uses pre-fetched instructions without re-reading
+    - system prompt steers post-edit verification to tests, build, linter, formatter, and typecheck
+    - buildSystemPrompt includes workspace-toolchain when a manifest exists, omits it otherwise, and honors a pre-fetched toolchain option
     - write_file accepts an absolute path inside the workspace root
     - recovers text-form tool calls (all framings) through the tool registry
     - shared tool loop completes, exhausts turns, and stops on budget

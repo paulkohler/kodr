@@ -1,0 +1,126 @@
+name: workspace-toolchain
+status: implemented
+description: >
+  Deterministic, zero-dependency detection of a workspace's language
+  toolchains, package managers, runnable scripts, and verification config
+  files at system-prompt assembly time. In the cross-harness plain-output
+  benchmark (44a018c), the model followed AGENTS.md's npm test and node
+  --check literally and never read package.json, missing npm run lint,
+  format:check, and check:types. Surfacing a compact <workspace-toolchain>
+  block in buildSystemPrompt (zero extra tool turns) alongside a system-prompt
+  nudge to run evident verification checks closes that gap across ecosystems.
+
+inputs:
+  cwd:
+    type: string
+    required: true
+    description: Absolute path to workspace root
+  maxScripts:
+    type: number
+    required: false
+    description: >
+      Maximum number of package.json script names surfaced before appending a
+      (+N more) marker (default 30; KODR_MAX_TOOLCHAIN_SCRIPTS)
+  maxManifestBytes:
+    type: number
+    required: false
+    description: >
+      Maximum manifest file size read in bytes; manifests larger than this cap
+      are skipped (default 262,144; KODR_MAX_MANIFEST_BYTES)
+
+outputs:
+  summary:
+    type: string
+    description: >
+      Compact multi-line toolchain summary, or null when no supported root
+      manifest exists
+
+constraints:
+  - >
+    Inspects only top-level markers jailed to the canonical workspace root via
+    resolveExistingPath(cwd, name) -- symlinks pointing outside the workspace
+    are ignored rather than read or treated as markers.
+  - >
+    Bounded I/O: checks only a fixed set of known root marker filenames (never
+    walks subdirectories or stats arbitrary workspace files) and skips
+    manifests larger than maxManifestBytes (default 262,144 bytes, overridable
+    via option or KODR_MAX_MANIFEST_BYTES).
+  - >
+    Malformed manifests (invalid JSON in package.json, non-object JSON, or
+    unreadable files) degrade cleanly without throwing or failing
+    buildSystemPrompt.
+  - >
+    Untrusted-content hygiene: extracts only structured identifiers and
+    version specs validated against strict single-line patterns (no raw script
+    commands, descriptions, arbitrary strings, newlines, or XML/HTML tag
+    delimiters), and <workspace-toolchain> sits after <workspace-instructions>
+    and <memory> right before <workspace-files> so human instructions outrank
+    workspace data.
+  - >
+    Node.js (package.json): resolves package manager from a valid
+    packageManager field (pnpm, yarn, bun, npm) first, then root lockfiles
+    (pnpm-lock.yaml, yarn.lock, bun.lock/bun.lockb,
+    package-lock.json/npm-shrinkwrap.json, otherwise npm (no lockfile)); notes
+    ESM ("type": "module"), CJS ("type": "commonjs"), engines.node, and
+    workspaces (workspaces field or pnpm-workspace.yaml); lists runnable
+    scripts keys while filtering standard npm install/publish lifecycle hooks
+    (prepare, prepublish, prepublishOnly, prepack, postpack, publish,
+    postpublish, preinstall, install, postinstall, preuninstall, uninstall,
+    postuninstall, preversion, version, postversion) and automatic
+    pre<X>/post<X> companion hooks when <X> itself is a script (keeping
+    standalone pre*/post* scripts like preview), capped at maxScripts (default
+    30; KODR_MAX_TOOLCHAIN_SCRIPTS); lists present root config files
+    (tsconfig.json, jsconfig.json, biome.json, biome.jsonc,
+    ESLint/Prettier/Vitest/Jest configs).
+  - >
+    Rust (Cargo.toml): notes [package] or [workspace.package] edition and
+    rust-version, [workspace] presence, build/test: cargo, and present root
+    configs (Cargo.lock, rust-toolchain.toml, rust-toolchain, clippy.toml,
+    .clippy.toml, rustfmt.toml, .rustfmt.toml).
+  - >
+    Python (pyproject.toml, requirements.txt, setup.py, or Pipfile): resolves
+    runner from uv.lock (uv (uv run)), poetry.lock (poetry (poetry run)),
+    Pipfile.lock/Pipfile (pipenv (pipenv run)), .venv directory
+    (.venv (.venv/bin/python)), or python / pip; extracts requires-python and
+    configured [tool.<name>] sections from known verification/build tools
+    (pytest, ruff, mypy, pyright, black, isort, flake8, coverage, maturin)
+    plus present root config files (ruff.toml, .ruff.toml, mypy.ini,
+    pyrightconfig.json, pytest.ini, tox.ini).
+  - >
+    Go (go.mod): extracts the go <version> directive, notes go.work workspace
+    presence, build/test: go, and present root configs (go.work,
+    .golangci.yml, .golangci.yaml, .golangci.toml, .golangci.json).
+  - >
+    Polyglot roots emit each detected ecosystem block in deterministic order
+    (Node.js, Rust, Python, Go); workspaces with none return null and
+    buildSystemPrompt omits <workspace-toolchain> entirely.
+  - >
+    buildSystemPrompt(cwd, { toolchain }) accepts a pre-fetched string or null
+    without re-reading disk, matching instructions, memory, and skills.
+  - >
+    prompts/system.md instructs the model to run evident verification checks
+    (tests, build, linter, formatter, and typecheck, consulting
+    <workspace-toolchain> when present) with the workspace's own package
+    manager or runner, note missing optional external binaries or uninstalled
+    type packages rather than editing project config or installing unrequested
+    packages, and re-read files modified by a formatter before editing them
+    again.
+
+tests:
+  unit:
+    - returns null on an empty workspace or missing directory
+    - detects Node.js ESM, engines.node, workspaces, and lockfile package-manager precedence
+    - prefers packageManager field over lockfiles for Node.js
+    - filters npm lifecycle hooks and companion pre/post scripts while keeping standalone scripts like preview
+    - caps Node.js scripts at maxScripts with a (+N more) marker and honors KODR_MAX_TOOLCHAIN_SCRIPTS
+    - lists present Node.js tool config files and degrades cleanly on malformed package.json
+    - strips unsafe script names and tag-injection version strings
+    - detects Rust Cargo.toml edition, rust-version, workspace, and root configs
+    - detects Python pyproject.toml runner precedence (uv, poetry, .venv), requires-python, tools, and requirements.txt fallback
+    - detects Go go.mod version, go.work, and golangci config
+    - emits polyglot workspaces in deterministic Node.js, Rust, Python, Go order
+    - ignores symlinked manifests or lockfiles escaping the workspace root
+    - skips manifests exceeding maxManifestBytes and honors KODR_MAX_MANIFEST_BYTES
+    - maxToolchainScripts and maxManifestBytes resolve option, then env var, then default
+    - system prompt steers post-edit verification to tests, build, linter, formatter, and typecheck and warns to re-read formatter-modified files
+    - buildSystemPrompt includes workspace-toolchain after workspace-instructions and before workspace-files when a manifest exists, omits it otherwise, and honors a pre-fetched toolchain option
