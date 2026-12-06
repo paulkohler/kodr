@@ -1,6 +1,6 @@
 {
   "name": "kodr",
-  "version": "0.2.150",
+  "version": "0.2.290",
   "description": "A coding agent for local and hosted models (LM Studio, Ollama, OpenRouter)",
   "keywords": [
     "coding-agent",
