@@ -413,6 +413,7 @@ tests:
     - a read_file of text with backslashes and quotes is byte-identical in the tool message
     - a ranged or truncated read_file prefixes a metadata line, then the text
     - a ranged read_file with fitsInOneRead appends the full-read hint to the metadata line
+    - a widened ranged read_file shows its note, then the whole file
     - a read_file error is still JSON { error }
     - a successful read_file with hookFeedback appends it after the file text
     - other tools and recovered text-form results still JSON-encode, except a recovered read_file which is also plaintext

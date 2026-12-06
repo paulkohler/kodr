@@ -53,6 +53,32 @@ export function maxReadChars(context) {
   return DEFAULT_MAX_READ_CHARS;
 }
 
+export const DEFAULT_MIN_RANGED_READ_LINES = 200;
+
+/**
+ * Floor on a ranged read's slice size when the whole file fits in one read.
+ * A ranged read returning fewer lines than this, of a file under the
+ * character cap, is answered with the entire file instead -- models that
+ * micro-page a small file in 40-80 line slices burn a turn per slice for no
+ * context saving. 0 disables the floor (ranges are always honored).
+ * Resolved from a registry option, then KODR_MIN_RANGED_READ_LINES, then the
+ * default.
+ * @param {{ minRangedReadLines?: number }} [context]
+ * @returns {number}
+ */
+export function minRangedReadLines(context) {
+  const option = context?.minRangedReadLines;
+  if (Number.isInteger(option) && option >= 0) {
+    return option;
+  }
+  const raw = process.env.KODR_MIN_RANGED_READ_LINES;
+  const fromEnv = Number.parseInt(raw || '', 10);
+  if (raw !== undefined && Number.isInteger(fromEnv) && fromEnv >= 0) {
+    return fromEnv;
+  }
+  return DEFAULT_MIN_RANGED_READ_LINES;
+}
+
 export default {
   definition: {
     name: 'read_file',
@@ -141,7 +167,13 @@ export default {
 
     const charCap = maxReadChars(context);
     if (offset !== undefined || limit !== undefined) {
-      return sliceRead(read.content, offset, limit, charCap);
+      return sliceRead(
+        read.content,
+        offset,
+        limit,
+        charCap,
+        minRangedReadLines(context),
+      );
     }
     return fullRead(read.content, charCap);
   },
@@ -204,8 +236,10 @@ function fullRead(content, charCap) {
  * @param {number|undefined} offset
  * @param {number|undefined} limit
  * @param {number} charCap
+ * @param {number} minLines - slices smaller than this are widened to the whole
+ *   file when it fits under charCap (0 = honor every range)
  */
-function sliceRead(content, offset, limit, charCap) {
+function sliceRead(content, offset, limit, charCap, minLines) {
   const start = offset === undefined ? 1 : offset;
   const allLines = splitLines(content);
   const total = allLines.length;
@@ -217,6 +251,10 @@ function sliceRead(content, offset, limit, charCap) {
   const count = limit === undefined ? total - start + 1 : limit;
   const slice = allLines.slice(start - 1, start - 1 + count).join('\n');
   const returned = Math.min(count, total - start + 1);
+  const fitsInOne = content.length <= charCap;
+  if (shouldWidenToFullFile(returned, total, fitsInOne, minLines)) {
+    return widenedRead(content, total, start, returned);
+  }
   if (slice.length <= charCap) {
     if (returned < total && content.length <= charCap) {
       return {
@@ -242,6 +280,43 @@ function sliceRead(content, offset, limit, charCap) {
     totalLines: total,
     truncated: true,
     note: `showing lines ${start}-${start + cut.lines - 1} of ${total}; the range was over the size cap`,
+  };
+}
+
+/**
+ * A partial slice smaller than the floor, of a file that fits in one read, is
+ * not worth honoring.
+ * @param {number} returned
+ * @param {number} total
+ * @param {boolean} fitsInOne - the whole file is within the character cap
+ * @param {number} minLines
+ * @returns {boolean}
+ */
+function shouldWidenToFullFile(returned, total, fitsInOne, minLines) {
+  if (returned >= total) {
+    return false;
+  }
+  if (!fitsInOne) {
+    return false;
+  }
+  return returned < minLines;
+}
+
+/**
+ * The entire file, with a note saying the requested range was widened so the
+ * model stops paging.
+ * @param {string} content
+ * @param {number} total
+ * @param {number} start
+ * @param {number} returned
+ */
+function widenedRead(content, total, start, returned) {
+  const end = start + returned - 1;
+  return {
+    content,
+    totalLines: total,
+    rangeWidened: true,
+    note: `requested lines ${start}-${end} of ${total}; the whole file fits in one read, so all ${total} lines are shown (no need for offset/limit on this file)`,
   };
 }
 

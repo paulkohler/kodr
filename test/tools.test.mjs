@@ -46,6 +46,8 @@ async function setup() {
   const writes = [];
   context = {
     cwd: tmpDir,
+    // Existing range tests use tiny files; the widening floor has its own tests.
+    minRangedReadLines: 0,
     trackWrite(p) {
       writes.push(p);
     },
@@ -227,6 +229,83 @@ describe('read_file', () => {
     );
     assert.equal(overCap.content, 'two\nthree');
     assert.equal(overCap.fitsInOneRead, undefined);
+  });
+
+  it('widens a small ranged read of a file that fits in one read to the whole file', async () => {
+    const body = Array.from({ length: 300 }, (_, i) => `line-${i + 1}`).join(
+      '\n',
+    );
+    await writeFile(join(tmpDir, 'mid.txt'), `${body}\n`);
+    const floor = { ...context, minRangedReadLines: 200 };
+    const result = await readFileTool.execute(
+      { path: 'mid.txt', offset: 10, limit: 60 },
+      floor,
+    );
+    assert.equal(result.content, `${body}\n`);
+    assert.equal(result.totalLines, 300);
+    assert.equal(result.rangeWidened, true);
+    assert.match(result.note, /requested lines 10-69 of 300/);
+    assert.match(result.note, /whole file fits in one read/);
+  });
+
+  it('honors a ranged read at or above the floor, over the char cap, or covering the file', async () => {
+    const body = Array.from({ length: 300 }, (_, i) => `line-${i + 1}`).join(
+      '\n',
+    );
+    await writeFile(join(tmpDir, 'mid.txt'), `${body}\n`);
+    const floor = { ...context, minRangedReadLines: 200 };
+    const large = await readFileTool.execute(
+      { path: 'mid.txt', offset: 1, limit: 250 },
+      floor,
+    );
+    assert.equal(large.lines, 250);
+    assert.equal(large.rangeWidened, undefined);
+
+    const overCap = await readFileTool.execute(
+      { path: 'mid.txt', offset: 10, limit: 60 },
+      { ...floor, maxReadChars: 500 },
+    );
+    assert.equal(overCap.lines, 60);
+    assert.equal(overCap.rangeWidened, undefined);
+
+    const whole = await readFileTool.execute(
+      { path: 'mid.txt', offset: 1, limit: 300 },
+      floor,
+    );
+    assert.equal(whole.lines, 300);
+    assert.equal(whole.rangeWidened, undefined);
+  });
+
+  it('the ranged-read floor is overridable via option and KODR_MIN_RANGED_READ_LINES', async () => {
+    await writeFile(join(tmpDir, 'lines.txt'), 'one\ntwo\nthree\nfour\n');
+    const args = { path: 'lines.txt', offset: 2, limit: 2 };
+    const byDefault = await readFileTool.execute(args, {
+      ...context,
+      minRangedReadLines: undefined,
+    });
+    assert.equal(byDefault.rangeWidened, true);
+
+    const off = await readFileTool.execute(args, {
+      ...context,
+      minRangedReadLines: 0,
+    });
+    assert.equal(off.content, 'two\nthree');
+
+    const saved = process.env.KODR_MIN_RANGED_READ_LINES;
+    process.env.KODR_MIN_RANGED_READ_LINES = '0';
+    try {
+      const viaEnv = await readFileTool.execute(args, {
+        ...context,
+        minRangedReadLines: undefined,
+      });
+      assert.equal(viaEnv.content, 'two\nthree');
+    } finally {
+      if (saved === undefined) {
+        delete process.env.KODR_MIN_RANGED_READ_LINES;
+      } else {
+        process.env.KODR_MIN_RANGED_READ_LINES = saved;
+      }
+    }
   });
 
   it('the byte and character caps are overridable via context options', async () => {

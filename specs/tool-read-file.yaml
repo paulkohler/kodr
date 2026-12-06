@@ -45,9 +45,17 @@ outputs:
       True on a partial ranged read when the entire file fits within
       maxReadChars (so the model knows it can read the whole file without
       offset/limit instead of paging in small slices)
+  rangeWidened:
+    type: boolean
+    description: >
+      True when a small ranged read of a file that fits in one read was
+      answered with the entire file instead of the requested slice (see
+      minRangedReadLines)
   note:
     type: string
-    description: Paging hint when content was truncated
+    description: >
+      Paging hint when content was truncated, or the explanation that a
+      requested range was widened to the whole file
   error:
     type: string
     description: Error message if read failed
@@ -90,6 +98,20 @@ constraints:
     model: hookFeedback (merged onto the result by applyPostToolHooks) is
     appended after the file text, separated by a blank line, rather than
     silently dropped by the plaintext path
+  - >
+    A ranged read is widened to the whole file -- never silently: rangeWidened:
+    true, totalLines, and a note naming the requested range are set -- when all
+    of these hold: the slice would return fewer lines than minRangedReadLines,
+    the slice is a partial one (fewer lines than the file has), and the whole
+    file is within maxReadChars. This enforces the "do not micro-page small
+    files" guidance for models that ignore it (a real run paged a 936-line,
+    30 KB file in ~20 slices of 40-178 lines). The floor (default 200 lines) is
+    configurable via the registry's minRangedReadLines option or
+    KODR_MIN_RANGED_READ_LINES; 0 always honors the requested range. A slice
+    at or above the floor, a range already covering every line, or a file over
+    maxReadChars is honored as before (the fitsInOneRead hint still applies to
+    a partial slice at or above the floor). The tool loop shows the note as
+    the metadata line, then the file text
   - Symlinks resolved before jail check
   - Directories return "not a file" error
   - >
@@ -114,11 +136,15 @@ tests:
     - truncates an oversized full read at a line boundary with a paging note
     - a ranged read under the character cap is not marked truncated
     - a partial ranged read sets fitsInOneRead when the full file fits under maxReadChars, and omits it when the range covers the whole file or the full file exceeds maxReadChars
+    - a small ranged read of a file that fits in one read is widened to the whole file with rangeWidened and a note
+    - a ranged read at or above the floor, over the character cap, or covering the whole file is honored as requested
+    - the ranged-read floor is overridable via the minRangedReadLines option and KODR_MIN_RANGED_READ_LINES
     - the byte and character caps are overridable via context options
     - a successful full read_file is appended as the file text, not JSON
     - a read_file of text with backslashes and quotes is byte-identical in the tool message
     - a ranged or truncated read_file prefixes a metadata line, then the text
     - a ranged read_file with fitsInOneRead appends the full-read hint to the metadata line
+    - a widened ranged read_file shows its note, then the whole file
     - a read_file error is still JSON { error }
     - a successful read_file with hookFeedback appends it after the file text
   eval:
