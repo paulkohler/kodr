@@ -1747,46 +1747,46 @@ describe('memory retrospective wiring', () => {
   });
 });
 
-describe('skill slash commands', () => {
-  /**
-   * Start a stub chat-completions server that records each request body.
-   * @returns {Promise<{ baseUrl: string, bodies: any[], close: () => Promise<void> }>}
-   */
-  async function startRecordingServer() {
-    /** @type {any[]} */
-    const bodies = [];
-    const server = createServer((req, res) => {
-      if (req.url === '/api/v0/models') {
-        res.writeHead(404);
-        res.end('not found');
-        return;
-      }
-      let raw = '';
-      req.on('data', (chunk) => {
-        raw += chunk;
-      });
-      req.on('end', () => {
-        bodies.push(JSON.parse(raw));
-        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        res.end(
-          'data: {"choices":[{"delta":{"role":"assistant","content":"done"}}]}\n\n' +
-            'data: [DONE]\n\n',
-        );
-      });
+/**
+ * Start a stub chat-completions server that records each request body.
+ * @returns {Promise<{ baseUrl: string, bodies: any[], close: () => Promise<void> }>}
+ */
+async function startRecordingServer() {
+  /** @type {any[]} */
+  const bodies = [];
+  const server = createServer((req, res) => {
+    if (req.url === '/api/v0/models') {
+      res.writeHead(404);
+      res.end('not found');
+      return;
+    }
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
     });
-    await new Promise((resolve) =>
-      server.listen(0, '127.0.0.1', () => resolve(undefined)),
-    );
-    const { port } = /** @type {import('node:net').AddressInfo} */ (
-      server.address()
-    );
-    return {
-      baseUrl: `http://127.0.0.1:${port}`,
-      bodies,
-      close: () => new Promise((resolve) => server.close(() => resolve())),
-    };
-  }
+    req.on('end', () => {
+      bodies.push(JSON.parse(raw));
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(
+        'data: {"choices":[{"delta":{"role":"assistant","content":"done"}}]}\n\n' +
+          'data: [DONE]\n\n',
+      );
+    });
+  });
+  await new Promise((resolve) =>
+    server.listen(0, '127.0.0.1', () => resolve(undefined)),
+  );
+  const { port } = /** @type {import('node:net').AddressInfo} */ (
+    server.address()
+  );
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    bodies,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
 
+describe('skill slash commands', () => {
   /**
    * @param {string} cwd
    * @param {string} name
@@ -1873,6 +1873,153 @@ describe('skill slash commands', () => {
       });
       assert.match(result.response, /Nothing to compact/);
       assert.equal(stub.bodies.length, 0);
+    } finally {
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('continueTurn (specs/tui-continue.yaml)', () => {
+  it('resumes priorMessages in runToolLoop without appending a user message or running SessionStart hooks', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-continue-turn-'));
+    const stub = await startRecordingServer();
+    try {
+      await mkdir(join(cwd, '.kodr'), { recursive: true });
+      await writeFile(
+        join(cwd, '.kodr', 'hooks.json'),
+        JSON.stringify({
+          SessionStart: [
+            {
+              name: 'marker',
+              command: 'echo session-start-ran',
+            },
+          ],
+        }),
+      );
+      const priorMessages = [
+        { role: 'user', content: 'original task' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'list_files', arguments: '{"path":"."}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: '{"files":[]}' },
+      ];
+      const result = await run('/continue', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        contextWindow: 0,
+        quiet: true,
+        noSave: true,
+        priorMessages,
+        continueTurn: true,
+      });
+      assert.equal(result.stoppedReason, 'complete');
+      assert.equal(result.metadata.prompt, '/continue');
+      assert.equal(stub.bodies.length, 1);
+      const sent = stub.bodies[0].messages;
+      const users = sent.filter((/** @type {any} */ m) => m.role === 'user');
+      assert.equal(users.length, 1);
+      assert.equal(users[0].content, 'original task');
+      assert.equal(sent.at(-1).role, 'tool');
+      assert.ok(
+        !sent.some(
+          (/** @type {any} */ m) =>
+            typeof m.content === 'string' &&
+            m.content.includes('session-start-ran'),
+        ),
+      );
+    } finally {
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('returns an error result without calling the model when no non-system priorMessages exist', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-continue-empty-'));
+    const stub = await startRecordingServer();
+    try {
+      const empty = await run('/continue', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        contextWindow: 0,
+        quiet: true,
+        noSave: true,
+        priorMessages: [],
+        continueTurn: true,
+      });
+      assert.equal(empty.stoppedReason, 'error');
+      assert.match(empty.error.message, /priorMessages/);
+
+      const systemOnly = await run('/continue', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        contextWindow: 0,
+        quiet: true,
+        noSave: true,
+        priorMessages: [{ role: 'system', content: 'sys' }],
+        continueTurn: true,
+      });
+      assert.equal(systemOnly.stoppedReason, 'error');
+      assert.equal(stub.bodies.length, 0);
+    } finally {
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('carries priorFilesChanged through to verification when continuation finishes with no new writes', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-continue-verify-'));
+    const stub = await startRecordingServer();
+    try {
+      const priorMessages = [
+        { role: 'user', content: 'write a.txt' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call_1',
+              type: 'function',
+              function: {
+                name: 'write_file',
+                arguments: '{"path":"a.txt","content":"hi"}',
+              },
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'call_1',
+          content: '{"written":true,"path":"a.txt"}',
+        },
+      ];
+      const result = await run('/continue', {
+        cwd,
+        baseUrl: stub.baseUrl,
+        model: 'test',
+        contextWindow: 0,
+        quiet: true,
+        noSave: true,
+        testCommand: 'true',
+        priorMessages,
+        priorFilesChanged: ['a.txt'],
+        continueTurn: true,
+      });
+      assert.equal(result.stoppedReason, 'complete');
+      assert.equal(result.noOpCompletion, false);
+      assert.deepEqual(result.filesChanged, ['a.txt']);
+      assert.equal(result.verification?.passed, true);
     } finally {
       await stub.close();
       await rm(cwd, { recursive: true, force: true });

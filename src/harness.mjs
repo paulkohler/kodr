@@ -199,6 +199,9 @@ export {
  *   stderr's isTTY (specs/plain-output.yaml); ignored when options.reporter is
  *   supplied.
  * @param {Array} [options.priorMessages] - Continuation from previous run
+ * @param {boolean} [options.continueTurn] - Resume priorMessages directly in
+ *   runToolLoop without running SessionStart hooks or appending a user message
+ *   (specs/tui-continue.yaml)
  * @param {string[]} [options.priorFilesChanged] - The continued run's own
  *   filesChanged, from its saved transcript -- seeds this session's tool
  *   registry so a raw-then-fix commit covers files the prior, interrupted
@@ -300,6 +303,10 @@ export async function run(prompt, options) {
   // A read-only run is the build loop alone: nothing after it that runs
   // commands or writes (specs/read-only-run.yaml).
   const readOnly = options.readOnly === true;
+  const continueTurn = options.continueTurn === true;
+  const hasPriorHistory =
+    Array.isArray(priorMessages) &&
+    priorMessages.some((msg) => msg && msg.role !== 'system');
   const rawThenFixCommits =
     rawThenFixCommitsEnabled(options.rawThenFixCommits) && !readOnly;
   const noSave = isSaveDisabled(options.noSave);
@@ -500,7 +507,7 @@ export async function run(prompt, options) {
 
   // On-demand compaction: "/compact" compresses the prior conversation
   // instead of running a new task.
-  if (isCompactCommand(prompt)) {
+  if (!continueTurn && isCompactCommand(prompt)) {
     reporter.phase('compact');
     const compactionResult = await runManualCompaction({
       client,
@@ -536,27 +543,34 @@ export async function run(prompt, options) {
   const endHooks = sessionHooks(hooksConfig, 'SessionEnd');
   const reserveFraction = healReserveFraction(options.healReserve);
 
-  // SessionStart: run before the task prompt so its output primes the model.
-  await runSessionStart({
-    hooks: sessionHooks(hooksConfig, 'SessionStart'),
-    cwd,
-    commandEnv,
-    messages,
-    startedAt,
-    maxRunMs,
-    reporter,
-  });
+  if (!continueTurn) {
+    // SessionStart: run before the task prompt so its output primes the model.
+    await runSessionStart({
+      hooks: sessionHooks(hooksConfig, 'SessionStart'),
+      cwd,
+      commandEnv,
+      messages,
+      startedAt,
+      maxRunMs,
+      reporter,
+    });
 
-  // `/<skill-name> [args]` expands to the skill's body plus the arguments
-  // (specs/skill-slash-commands.yaml). Checked after /compact above, so a
-  // skill can never shadow the built-in; the raw prompt stays in metadata.
-  messages.push({
-    role: 'user',
-    content: await taskContent({ cwd, prompt, metadata, reporter }),
-  });
+    // `/<skill-name> [args]` expands to the skill's body plus the arguments
+    // (specs/skill-slash-commands.yaml). Checked after /compact above, so a
+    // skill can never shadow the built-in; the raw prompt stays in metadata.
+    messages.push({
+      role: 'user',
+      content: await taskContent({ cwd, prompt, metadata, reporter }),
+    });
+  }
 
   let result;
   try {
+    if (continueTurn && !hasPriorHistory) {
+      throw new Error(
+        'continueTurn requires non-empty non-system priorMessages',
+      );
+    }
     // Run the tool loop
     reporter.phase('build');
     const loop = await runToolLoop({
@@ -1614,6 +1628,20 @@ function formatStopReason(stoppedReason, maxToolTurns) {
     return 'stopped: the model kept getting stuck repeating itself';
   }
   return `stopped after ${maxToolTurns} tool turns`;
+}
+
+/**
+ * Whether a notice string is a turn-stop outcome from formatStopReason rather
+ * than a startup banner, so the TUI reprints it if a session stops more than
+ * once (specs/tui-continue.yaml).
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isStopReasonNotice(text) {
+  if (text === 'cancelled') {
+    return true;
+  }
+  return text.startsWith('stopped ') || text.startsWith('stopped:');
 }
 
 /**

@@ -2148,6 +2148,169 @@ writeFileSync(process.argv[2], prev + ' expanded\\n');
     io.stdin.write('/quit\r');
     await done;
   });
+
+  it('hitting the turn limit enables /continue, /context keeps it enabled, and /continue finishes without a new user message while keeping lastPrompt and full-turn /undo', async (t) => {
+    const cwd = await gitWorkspace('kodr-tui-continue-');
+    const seenRequests = [];
+    const stub = await startStubModel(
+      (body) => {
+        seenRequests.push(JSON.parse(body));
+      },
+      (res, chat) => {
+        if (chat === 1) {
+          res.end(writeFileChunk('notes.md', 'segment 1\n'));
+          return;
+        }
+        res.end(
+          'data: {"choices":[{"delta":{"role":"assistant","content":"finished cleanly"}}]}\n\ndata: [DONE]\n\n',
+        );
+      },
+    );
+    const io = makeIo();
+    Object.assign(io.stdout, { rows: 24, columns: 120 });
+    const done = runTui('build notes.md', {
+      ...baseOptions,
+      cwd,
+      baseUrl: stub.baseUrl,
+      maxToolTurns: 1,
+      contextWindow: 0,
+      noSave: true,
+      stdin: io.stdin,
+      stdout: io.stdout,
+    });
+    t.after(async () => {
+      io.stdin.write('\x03\x03');
+      await done;
+      await stub.close();
+      await rm(cwd, { recursive: true, force: true });
+    });
+
+    await waitFor(() => io.text().includes('stopped after 1 tool turns'), 5000);
+    await waitFor(
+      () => io.frame().includes('/continue: keep going · enter: send'),
+      5000,
+    );
+    assert.ok(io.text().includes('↳ /continue to keep going'));
+
+    // Inspection command /context leaves /continue available.
+    io.stdin.write('/context\r');
+    await waitFor(() => io.text().includes('context window:'), 5000);
+    assert.ok(io.frame().includes('/continue: keep going · enter: send'));
+
+    // /continue finishes the turn without appending a new user message.
+    io.stdin.write('/continue\r');
+    await waitFor(() => io.text().includes('finished cleanly'), 5000);
+    await waitFor(
+      () =>
+        !io.frame().includes('/continue: keep going') &&
+        io.frame().includes('enter: send'),
+      5000,
+    );
+    assert.equal(seenRequests.length, 2);
+    const secondMessages = seenRequests[1].messages;
+    const userMessages = secondMessages.filter((m) => m.role === 'user');
+    assert.equal(userMessages.length, 1);
+    assert.equal(userMessages[0].content, 'build notes.md');
+    assert.equal(secondMessages.at(-1).role, 'tool');
+
+    // /undo still reverts segment 1's file even though segment 2 made no writes.
+    io.stdin.write('/undo\r');
+    await waitFor(() => io.text().includes('delete notes.md'), 5000);
+    io.stdin.write('y');
+    await waitFor(() => io.text().includes('undid 1 file'), 5000);
+
+    // /retry still replays the original prompt, not "/continue".
+    io.stdin.write('/retry\r');
+    await waitFor(() => seenRequests.length >= 3, 5000);
+    const retryUsers = seenRequests[2].messages.filter(
+      (m) => m.role === 'user',
+    );
+    assert.equal(retryUsers.length, 1);
+    assert.match(retryUsers[0].content, /^build notes\.md/);
+
+    io.stdin.write('/quit\r');
+    await done;
+  });
+
+  it('starting the TUI or /resume on a saved tool-limit run enables /continue', async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'kodr-tui-continue-resume-'));
+    const runsDir = join(cwd, '.kodr', 'runs');
+    await mkdir(runsDir, { recursive: true });
+    const saved = {
+      timestamp: '2026-12-06T00:00:00.000Z',
+      stoppedReason: 'tool-limit',
+      filesChanged: ['a.txt'],
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'earlier task' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'c1',
+              type: 'function',
+              function: { name: 'list_files', arguments: '{"path":"."}' },
+            },
+          ],
+        },
+        { role: 'tool', tool_call_id: 'c1', content: '{"files":[]}' },
+      ],
+    };
+    await writeFile(
+      join(runsDir, '2026-12-06T00-00-00-000Z-aaaaaaaa.json'),
+      JSON.stringify(saved),
+    );
+
+    const io1 = makeIo();
+    Object.assign(io1.stdout, { rows: 24, columns: 120 });
+    const done1 = runTui('', {
+      ...baseOptions,
+      cwd,
+      runsDir,
+      priorMessages: saved.messages.slice(1),
+      priorStoppedReason: 'tool-limit',
+      priorFilesChanged: ['a.txt'],
+      stdin: io1.stdin,
+      stdout: io1.stdout,
+    });
+    t.after(async () => {
+      io1.stdin.write('\x03\x03');
+      await done1;
+      await rm(cwd, { recursive: true, force: true });
+    });
+    await waitFor(
+      () => io1.frame().includes('/continue: keep going · enter: send'),
+      5000,
+    );
+    io1.stdin.write('/quit\r');
+    await done1;
+
+    const io2 = makeIo();
+    Object.assign(io2.stdout, { rows: 24, columns: 120 });
+    const done2 = runTui('', {
+      ...baseOptions,
+      cwd,
+      runsDir,
+      stdin: io2.stdin,
+      stdout: io2.stdout,
+    });
+    t.after(async () => {
+      io2.stdin.write('\x03\x03');
+      await done2;
+    });
+    await waitFor(() => io2.frame().includes('enter: send'), 5000);
+    assert.ok(!io2.frame().includes('/continue: keep going'));
+    io2.stdin.write('/resume\r');
+    await waitFor(() => io2.text().includes('earlier task'), 5000);
+    io2.stdin.write('/resume 1\r');
+    await waitFor(
+      () => io2.frame().includes('/continue: keep going · enter: send'),
+      5000,
+    );
+    io2.stdin.write('/quit\r');
+    await done2;
+  });
 });
 
 function git(cwd, ...args) {

@@ -1,5 +1,5 @@
 name: tui-continue
-status: proposed
+status: implemented
 
 description: >
   `/continue` in the TUI resumes a turn that hit the tool-turn ceiling

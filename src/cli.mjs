@@ -478,6 +478,7 @@ async function dispatch(args) {
     if (prior) {
       options.priorMessages = prior.messages;
       options.priorFilesChanged = prior.filesChanged || [];
+      options.priorStoppedReason = prior.stoppedReason || null;
     } else {
       process.stderr.write('No prior run found to continue from.\n');
       process.exitCode = 1;

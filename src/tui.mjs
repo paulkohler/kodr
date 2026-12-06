@@ -167,6 +167,7 @@ const QUIT_STOP_TIMEOUT_MS = 3000;
  *   clipboardCommand?: string,
  *   clipboardTimeoutMs?: number,
  *   editor?: string,
+ *   priorStoppedReason?: string|null,
  *   stdin?: NodeJS.ReadableStream,
  *   stdout?: NodeJS.WritableStream,
  * }} TuiOptions
@@ -190,12 +191,23 @@ export function runTui(firstPrompt, options) {
   );
   const state = createTuiState({
     model: options.model,
+    continuable:
+      Boolean(options.priorMessages?.length) &&
+      options.priorStoppedReason === 'tool-limit',
     maxSuggestionRows: options.maxSuggestionRows,
     maxMentionSuggestions: options.mentionMaxSuggestions,
     maxInputRows: options.maxInputRows,
   });
 
   let lastMessages = options.priorMessages || null;
+  // Multi-segment turn tracking (specs/tui-continue.yaml): the original
+  // prompt's pre-turn git snapshot and accumulated filesChanged across
+  // /continue segments so verification, review, and /undo cover the whole turn.
+  let turnSnapshot = null;
+  let turnFilesChanged = [];
+  if (Array.isArray(options.priorFilesChanged)) {
+    turnFilesChanged = [...options.priorFilesChanged];
+  }
   let busy = false;
   let ticker = null;
   let renderScheduled = false;
@@ -364,7 +376,7 @@ export function runTui(firstPrompt, options) {
     });
   }
 
-  function buildRunOptions(planTurn) {
+  function buildRunOptions(planTurn, extra = {}) {
     let confirmCall = confirm;
     if (planTurn) {
       confirmCall = confirmEvery;
@@ -379,6 +391,8 @@ export function runTui(firstPrompt, options) {
       approveCommands: session.approveCommands,
       readOnly: planTurn,
       priorMessages: lastMessages,
+      priorFilesChanged: extra.priorFilesChanged || [],
+      continueTurn: Boolean(extra.continueTurn),
       quiet: false,
       signal: currentAbort.signal,
     };
@@ -500,17 +514,24 @@ export function runTui(firstPrompt, options) {
       // Remember the task prompt for /retry (but not the /compact
       // meta-command, which isn't a task to re-run).
       const isTask = prompt !== '/compact';
+      const wasContinuable = state.continuable;
       if (isTask) {
         session.lastPrompt = prompt;
+        state.continuable = false;
       }
       requestRender();
       // A turn keeps the mode it started in (specs/tui-plan-mode.yaml).
       const planTurn = isTask && state.planMode;
-      let snapshot = null;
+      let segmentSnapshot = null;
       if (isTask) {
-        snapshot = await snapshotTurn(options.cwd || '.', summaryOptions());
+        segmentSnapshot = await snapshotTurn(
+          options.cwd || '.',
+          summaryOptions(),
+        );
+        turnSnapshot = segmentSnapshot;
+        turnFilesChanged = [];
       }
-      let filesChanged = [];
+      let stoppedReason = null;
       let failed = false;
       try {
         // The model is told which known paths the prompt @mentions and what
@@ -522,7 +543,13 @@ export function runTui(firstPrompt, options) {
         );
         lastMessages = result.messages;
         session.messages = result.messages || [];
-        filesChanged = result.filesChanged || [];
+        stoppedReason = result.stoppedReason || null;
+        if (isTask) {
+          turnFilesChanged = result.filesChanged || [];
+          state.continuable = stoppedReason === 'tool-limit';
+        } else {
+          state.continuable = wasContinuable;
+        }
         // Show the model the run actually used; leave session.model unset so
         // the next run resolves again (a model swapped in LM Studio is
         // picked up).
@@ -531,13 +558,87 @@ export function runTui(firstPrompt, options) {
         }
       } catch (err) {
         failed = true;
+        if (!isTask) {
+          state.continuable = wasContinuable;
+        }
         pushLine(state, formatNotice(`run failed: ${err.message}`));
       }
       if (isTask) {
-        await showTurnChanges(snapshot, filesChanged, planTurn);
+        await showTurnChanges(
+          segmentSnapshot,
+          turnFilesChanged,
+          turnSnapshot,
+          turnFilesChanged,
+          planTurn,
+        );
+        if (stoppedReason === 'tool-limit' && !cleaned) {
+          pushLine(state, '\x1b[2m↳ /continue to keep going\x1b[0m');
+          requestRender();
+        }
       }
       return failed;
     }, prompt);
+  }
+
+  // /continue (specs/tui-continue.yaml): resume a turn that stopped on
+  // tool-limit with no new user message, preserving lastPrompt, heldNotes,
+  // heldCommands, accumulated priorFilesChanged, and full-turn /undo.
+  function startContinue() {
+    return runJob(async () => {
+      state.continuable = false;
+      requestRender();
+      const planTurn = state.planMode;
+      const segmentSnapshot = await snapshotTurn(
+        options.cwd || '.',
+        summaryOptions(),
+      );
+      if (!turnSnapshot) {
+        turnSnapshot = segmentSnapshot;
+      }
+      const priorSet = new Set(turnFilesChanged);
+      const priorNonSystem = countNonSystem(lastMessages);
+      let segmentFiles = [];
+      let stoppedReason = null;
+      let failed = false;
+      try {
+        const result = await run(
+          '/continue',
+          buildRunOptions(planTurn, {
+            continueTurn: true,
+            priorFilesChanged: turnFilesChanged,
+          }),
+        );
+        lastMessages = result.messages;
+        session.messages = result.messages || [];
+        turnFilesChanged = result.filesChanged || [];
+        segmentFiles = segmentChangedFiles(
+          turnFilesChanged,
+          priorSet,
+          result.messages,
+          priorNonSystem,
+        );
+        stoppedReason = result.stoppedReason || null;
+        state.continuable = stoppedReason === 'tool-limit';
+        if (result.metadata?.model) {
+          state.model = result.metadata.model;
+        }
+      } catch (err) {
+        failed = true;
+        pushLine(state, formatNotice(`run failed: ${err.message}`));
+      }
+      await showTurnChanges(
+        segmentSnapshot,
+        segmentFiles,
+        turnSnapshot,
+        turnFilesChanged,
+        planTurn,
+      );
+      if (stoppedReason === 'tool-limit' && !cleaned) {
+        pushLine(state, '\x1b[2m↳ /continue to keep going\x1b[0m');
+        requestRender();
+      }
+      return failed;
+    }, '/continue');
   }
 
   function summaryOptions() {
@@ -545,27 +646,46 @@ export function runTui(firstPrompt, options) {
   }
 
   // The files the turn changed (specs/tui-turn-changes.yaml), also after a
-  // failed or stopped turn; skipped once the TUI has quit. They are also
-  // what /undo puts back -- except after a plan turn that changed nothing,
-  // which leaves the turn before as the target (specs/tui-plan-mode.yaml).
-  async function showTurnChanges(snapshot, filesChanged, planTurn) {
+  // failed or stopped turn; skipped once the TUI has quit. Each /continue
+  // segment prints its own changed line against segmentSnapshot, while /undo
+  // targets the full multi-segment turn from fullSnapshot (specs/tui-continue.yaml).
+  async function showTurnChanges(
+    segmentSnapshot,
+    segmentFiles,
+    fullSnapshot,
+    fullFiles,
+    planTurn,
+  ) {
     if (cleaned) {
       return;
     }
     const before = undoable;
     undoable = { turn: null, reason: 'the last turn changed no files' };
     try {
-      const changes = await turnChanges(
-        options.cwd || '.',
-        snapshot,
-        filesChanged,
+      const cwd = options.cwd || '.';
+      const segmentChanges = await turnChanges(
+        cwd,
+        segmentSnapshot,
+        segmentFiles,
         summaryOptions(),
       );
-      rememberUndoable(snapshot, changes);
-      if (planTurn && changes.length === 0) {
+      let fullChanges = segmentChanges;
+      if (fullSnapshot !== segmentSnapshot || fullFiles !== segmentFiles) {
+        fullChanges = await turnChanges(
+          cwd,
+          fullSnapshot,
+          fullFiles,
+          summaryOptions(),
+        );
+      }
+      rememberUndoable(fullSnapshot, fullChanges);
+      if (planTurn && fullChanges.length === 0) {
         undoable = before;
       }
-      const line = formatTurnChanges(changes, options.turnSummaryMaxFiles);
+      const line = formatTurnChanges(
+        segmentChanges,
+        options.turnSummaryMaxFiles,
+      );
       if (line && !cleaned) {
         pushLine(state, line);
         requestRender();
@@ -638,6 +758,9 @@ export function runTui(firstPrompt, options) {
       return;
     }
     const done = await applyUndo(cwd, turn.snapshot, plan, summaryOptions());
+    state.continuable = false;
+    turnFilesChanged = [];
+    turnSnapshot = null;
     undoable = { turn: null, reason: 'the last turn was already undone' };
     reportUndo(done);
   }
@@ -1002,12 +1125,16 @@ export function runTui(firstPrompt, options) {
       quit();
     } else if (outcome.effect === 'clear') {
       lastMessages = null;
+      turnFilesChanged = [];
+      turnSnapshot = null;
     } else if (outcome.effect === 'cancel-run') {
       if (currentAbort) {
         currentAbort.abort();
       }
     } else if (outcome.effect === 'compact') {
       startRun('/compact');
+    } else if (outcome.effect === 'continue') {
+      startContinue();
     } else if (outcome.effect === 'undo') {
       startUndo();
     } else if (outcome.effect === 'resume-list') {
@@ -1024,7 +1151,10 @@ export function runTui(firstPrompt, options) {
       startScrollSearch(state, outcome.query || '');
     } else if (outcome.effect === 'start-run') {
       // /retry re-runs the prompt fresh (no continuation), like `kodr replay`.
+      state.continuable = false;
       lastMessages = null;
+      turnFilesChanged = [];
+      turnSnapshot = null;
       startRun(outcome.prompt);
     } else if (outcome.effect === 'plan') {
       togglePlan();
@@ -1132,6 +1262,9 @@ export function runTui(firstPrompt, options) {
       }
       lastMessages = record.messages;
       session.messages = record.messages;
+      turnFilesChanged = record.filesChanged || [];
+      turnSnapshot = null;
+      state.continuable = record.stoppedReason === 'tool-limit';
       pushLine(state, formatNotice(`resumed ${localTime(record.timestamp)}`));
       drawConversation(record.messages);
     });
@@ -1388,7 +1521,9 @@ export function runTui(firstPrompt, options) {
       setInput(state, mention.input, mention.cursor);
       return;
     }
-    const completed = completeCommand(state.input, state.skills);
+    const completed = completeCommand(state.input, state.skills, {
+      continuable: state.continuable,
+    });
     if (completed !== state.input) {
       setInput(state, completed);
     }
@@ -1589,6 +1724,48 @@ const TAKE_SEARCH_KEYS = new Set([
 
 // Shift/Alt+Enter (the input filter turns kitty and modifyOtherKeys
 // Shift+Enter into Alt+Enter) and Ctrl+J insert a newline; Enter sends.
+function countNonSystem(messages) {
+  if (!Array.isArray(messages)) {
+    return 0;
+  }
+  return messages.filter((message) => message?.role !== 'system').length;
+}
+
+// Files written during one /continue segment (for non-git / untracked
+// fallback in turnChanges): new paths beyond priorSet plus any write_file /
+// edit_file paths in newly appended messages.
+function segmentChangedFiles(allFiles, priorSet, messages, priorNonSystem) {
+  const out = new Set();
+  for (const file of allFiles) {
+    if (!priorSet.has(file)) {
+      out.add(file);
+    }
+  }
+  const nonSystem = (messages || []).filter(
+    (message) => message?.role !== 'system',
+  );
+  for (const message of nonSystem.slice(priorNonSystem)) {
+    if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) {
+      continue;
+    }
+    for (const call of message.tool_calls) {
+      const name = call?.function?.name;
+      if (name !== 'write_file' && name !== 'edit_file') {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(call.function.arguments || '{}');
+        if (typeof parsed.path === 'string' && parsed.path) {
+          out.add(parsed.path);
+        }
+      } catch {
+        // Ignore unparseable arguments; git diff still catches on-disk edits.
+      }
+    }
+  }
+  return [...out];
+}
+
 function isNewlineKey(key) {
   return (
     (key.name === 'return' && (key.meta || key.shift)) || key.name === 'enter'

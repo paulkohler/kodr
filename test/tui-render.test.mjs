@@ -459,6 +459,17 @@ describe('renderFrame', () => {
     assert.match(frameRows(renderFrame(state, wide, 0)).at(-1), /^esc: stop/);
   });
 
+  it('leads the static hint with /continue: keep going when idle and continuable', () => {
+    const state = createTuiState({ continuable: true });
+    const wide = { rows: 20, cols: 120 };
+    assert.match(
+      frameRows(renderFrame(state, wide, 0)).at(-1),
+      /^\/continue: keep going · enter: send/,
+    );
+    setRunning(state, true, 0);
+    assert.match(frameRows(renderFrame(state, wide, 0)).at(-1), /^esc: stop/);
+  });
+
   it('mention suggestions are capped at mentionMaxSuggestions with a count of the rest', () => {
     const paths = [];
     for (let i = 0; i < 30; i += 1) {

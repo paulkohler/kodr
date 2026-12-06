@@ -93,6 +93,20 @@ describe('createTuiReporter', () => {
     assert.ok(state.scrollback[1].includes('a distinct notice'));
   });
 
+  it('reprints a repeated turn-stop notice across multiple stops in one session', () => {
+    const state = createTuiState();
+    const reporter = createTuiReporter(state, () => {});
+    reporter.notice('stopped after 50 tool turns');
+    reporter.notice('stopped after 50 tool turns');
+    reporter.notice('cancelled');
+    reporter.notice('cancelled');
+    assert.equal(state.scrollback.length, 4);
+    assert.ok(state.scrollback[0].includes('stopped after 50 tool turns'));
+    assert.ok(state.scrollback[1].includes('stopped after 50 tool turns'));
+    assert.ok(state.scrollback[2].includes('cancelled'));
+    assert.ok(state.scrollback[3].includes('cancelled'));
+  });
+
   it("applies the summary's last call to the header counts", () => {
     const state = createTuiState();
     const reporter = createTuiReporter(state, () => {});

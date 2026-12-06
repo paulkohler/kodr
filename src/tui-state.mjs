@@ -19,6 +19,7 @@ import { EMPTY_MENTIONS } from './mentions.mjs';
  * @property {Map<number, string[]>} details - Expanded-view lines under a scrollback line
  * @property {boolean} expanded - Whether Ctrl+O's expanded view is showing
  * @property {boolean} planMode - Prompts run read-only (specs/tui-plan-mode.yaml)
+ * @property {boolean} continuable - True when the latest turn ended on tool-limit (specs/tui-continue.yaml)
  * @property {string} stream
  * @property {string} input
  * @property {number} cursor
@@ -53,7 +54,7 @@ export const DEFAULT_MAX_INPUT_ROWS = 8;
 export const DEFAULT_MAX_MENTION_SUGGESTIONS = 20;
 
 /**
- * @param {{ model?: string, maxSuggestionRows?: number, maxInputRows?: number, maxMentionSuggestions?: number }} [init]
+ * @param {{ model?: string, continuable?: boolean, maxSuggestionRows?: number, maxInputRows?: number, maxMentionSuggestions?: number }} [init]
  * @returns {TuiState} A fresh TUI state.
  */
 export function createTuiState(init = {}) {
@@ -71,6 +72,7 @@ export function createTuiState(init = {}) {
     details: new Map(),
     expanded: false,
     planMode: false,
+    continuable: Boolean(init.continuable),
     // In-progress streamed assistant text, not yet flushed into scrollback.
     stream: '',
     input: '',

@@ -13,6 +13,7 @@ import {
   formatToolResult,
   formatVerification,
 } from './format.mjs';
+import { isStopReasonNotice } from './harness.mjs';
 import { createMarkdownRenderer } from './tui-markdown.mjs';
 import {
   addToken,
@@ -79,8 +80,10 @@ export function createTuiReporter(state, requestRender, options = {}) {
     },
     // Shown once per session -- a note repeated on a later turn (e.g. the
     // context-window notice emitted at the start of every run) isn't reprinted.
+    // Turn-stop notices (e.g. "stopped after 50 tool turns") are turn outcomes
+    // and always print (specs/tui-continue.yaml).
     notice: (text) => {
-      if (noteOnce(state, text)) {
+      if (isStopReasonNotice(text) || noteOnce(state, text)) {
         line(formatNotice(text));
       }
     },

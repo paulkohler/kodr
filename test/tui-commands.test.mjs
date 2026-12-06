@@ -65,9 +65,13 @@ describe('parseCommand', () => {
 });
 
 describe('matchCommands', () => {
-  it('returns every primary command name for a bare slash', () => {
+  it('returns every non-conditional primary command name for a bare slash', () => {
     assert.deepEqual(
       matchCommands('/'),
+      COMMANDS.map((def) => def.names[0]).filter((name) => name !== 'continue'),
+    );
+    assert.deepEqual(
+      matchCommands('/', [], { continuable: true }),
       COMMANDS.map((def) => def.names[0]),
     );
   });
@@ -116,7 +120,7 @@ describe('matchCommands with skills', () => {
     ]);
     const all = matchCommands('/', skills);
     assert.deepEqual(all.slice(-3), skills);
-    assert.equal(all.length, COMMANDS.length + skills.length);
+    assert.equal(all.length, COMMANDS.length - 1 + skills.length);
   });
 
   it('matches skill prefixes case-sensitively', () => {
@@ -131,6 +135,27 @@ describe('matchCommands with skills', () => {
     ]);
     assert.ok(!matchCommands('/', ['exit', 'Help']).includes('exit'));
     assert.ok(!matchCommands('/', ['exit', 'Help']).includes('Help'));
+  });
+  it('omits continue by default and includes it when continuable is true', () => {
+    assert.equal(matchCommands('/con').includes('continue'), false);
+    assert.equal(completeCommand('/con'), '/context ');
+    assert.equal(
+      matchCommands('/con', [], { continuable: true }).includes('continue'),
+      true,
+    );
+    assert.equal(completeCommand('/con', [], { continuable: true }), '/cont');
+    assert.equal(
+      completeCommand('/conti', [], { continuable: true }),
+      '/continue ',
+    );
+  });
+
+  it('still shadows a workspace skill named continue when continuable is false', () => {
+    assert.equal(
+      matchCommands('/con', ['continue']).includes('continue'),
+      false,
+    );
+    assert.equal(matchCommands('/', ['continue']).includes('continue'), false);
   });
 });
 
@@ -564,6 +589,49 @@ describe('dispatchCommand', () => {
       dispatchCommand('/compact', state, makeSession()).effect,
       'compact',
     );
+  });
+
+  it('/continue returns effect=continue when idle and continuable, and a notice otherwise', () => {
+    const ready = createTuiState({ continuable: true });
+    const ok = dispatchCommand('/CONTINUE', ready, makeSession());
+    assert.equal(ok.handled, true);
+    assert.equal(ok.effect, 'continue');
+    assert.deepEqual(plain(ready), ['› /CONTINUE']);
+
+    const notReady = createTuiState();
+    const unavailable = dispatchCommand('/continue', notReady, makeSession());
+    assert.equal(unavailable.handled, true);
+    assert.equal(unavailable.effect, 'none');
+    assert.match(plain(notReady).join('\n'), /turn limit/);
+
+    const withArg = createTuiState({ continuable: true });
+    const badArg = dispatchCommand('/continue last', withArg, makeSession());
+    assert.equal(badArg.handled, true);
+    assert.equal(badArg.effect, 'none');
+    assert.match(plain(withArg).join('\n'), /\/resume/);
+
+    const busy = createTuiState({ continuable: true });
+    setRunning(busy, true);
+    const rejected = dispatchCommand('/continue', busy, makeSession());
+    assert.equal(rejected.handled, true);
+    assert.equal(rejected.effect, 'none');
+    assert.match(
+      plain(busy).join('\n'),
+      /\/continue is unavailable while a run is active/,
+    );
+  });
+
+  it('/help lists /continue', () => {
+    const state = createTuiState();
+    dispatchCommand('/help', state, makeSession());
+    assert.match(plain(state).join('\n'), /\/continue —/);
+  });
+
+  it('/clear clears continuable', () => {
+    const state = createTuiState({ continuable: true });
+    const outcome = dispatchCommand('/clear', state, makeSession());
+    assert.equal(outcome.effect, 'clear');
+    assert.equal(state.continuable, false);
   });
 
   it('/quit returns effect=quit', () => {

@@ -77,7 +77,7 @@ It requires an interactive terminal (`stdin` and `stdout` must be TTYs) and cann
 ## Models, sessions, approvals, and notifications
 
 - **Model picker (`/model`):** `/model` shows the current model and queries the active provider for available models (showing load state and context length when reported); `/model list <filter>` narrows; `/model <n>` picks by number; `/model <id>` pins any ID directly. For Ollama Cloud, see the [GPT OSS 120B TUI walkthrough](providers.md#direct-ollama-cloud-in-the-tui).
-- **Sessions & resume (`--continue last`, `/resume`):** Each model turn saves a run transcript in `.kodr/runs/` unless `--no-save` is set (TUI-only scrollback chrome such as `!` output and slash-command notices stays in memory until exit). `kodr tui --continue last` redraws the previous conversation into scrollback with `Ctrl+O` tool details; inside the TUI, `/resume` lists recent workspace conversations and `/resume <n>` switches to one.
+- **Sessions & resume (`--continue last`, `/resume`, `/continue`):** Each model turn saves a run transcript in `.kodr/runs/` unless `--no-save` is set (TUI-only scrollback chrome such as `!` output and slash-command notices stays in memory until exit). `kodr tui --continue last` redraws the previous conversation into scrollback with `Ctrl+O` tool details; inside the TUI, `/resume` lists recent workspace conversations and `/resume <n>` switches to one. If a turn stops at the tool-turn ceiling (`stopped after 50 tool turns`), run `/continue` to resume the loop for another turn allowance without sending a synthetic user message (preserving `/retry` and full-turn `/undo`).
 - **Context meter:** The header displays the last call's tokens and context share (`12450 in / 210 out · 38% ctx`), turning yellow at 60% and red at 80% (where the next turn compacts). `/context` shows details; `/compact` summarizes on demand.
 - **Command approval (`--approve-commands`, `/approve`):** Prompts `y/N` before each `run_command` tool call; denying returns an error to the model. Answer **`a`** to run and always allow that exact command string for the session (`/approve list`, `/approve clear`).
 - **Interrupts, quitting & notifications:** Only one turn or `!` command runs at a time; typing while busy queues one follow-up. **Esc** interrupts the active turn or `!` command while keeping your draft (or answers "no" at an approval; legacy terminals without kitty key reporting wait 100ms after a lone Esc to distinguish `Option+key`). Quitting mid-run (`/quit`, `/exit`, or a confirming second **Ctrl+C** within 3s) aborts the model request and command process group, drops any queued prompt, and prints `kodr: stopped the running turn`. Runs or `!` commands lasting 30 seconds or more (and approval prompts after 30s) ring the terminal bell and send an OSC 9 desktop notification in iTerm2, kitty, WezTerm, and Ghostty when the window is unfocused (`/notify` toggles).
@@ -86,7 +86,7 @@ It requires an interactive terminal (`stdin` and `stdout` must be TTYs) and cann
 
 Type a `/`-prefixed word at the start of the input to run a session meta-command. Typing `/` opens live autocomplete in the hint row for built-in commands **and discovered workspace skills** (`.kodr/skills/`, `.agents/skills/`, `.claude/skills/`, shown under `skills:` in `/help`), and **Tab** completes the command or shared prefix. Running `/<skill-name> [args]` expands that skill into the turn, while any unrecognized `/word` is sent to the model as a normal prompt.
 
-Most commands work mid-run. Commands that mutate or start state — `/compact`, `/clear`, `/retry`, `/undo`, `/resume`, `/edit`, `/model <arg>`, and `/test <command>` — are declined while a run is active (bare `/model` and bare `/test` still report the current setting).
+Most commands work mid-run. Commands that mutate or start state — `/compact`, `/continue`, `/clear`, `/retry`, `/undo`, `/resume`, `/edit`, `/model <arg>`, and `/test <command>` — are declined while a run is active (bare `/model` and bare `/test` still report the current setting).
 
 ## Command reference
 
@@ -94,6 +94,7 @@ Most commands work mid-run. Commands that mutate or start state — `/compact`, 
 | --- | --- |
 | `/help`, `/?` | List built-in slash commands and workspace skills |
 | `/compact` | Compress the conversation into a summary and continue |
+| `/continue` | Resume a turn that hit the tool-turn limit without sending a new user message |
 | `/clear`, `/new` | Start a fresh conversation, dropping prior history |
 | `/retry` | Re-run the last prompt fresh, discarding that turn's result |
 | `/undo` | Put back the files the last turn changed, after asking |

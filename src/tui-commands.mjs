@@ -67,7 +67,7 @@ export function echoPrompt(state, text, details = []) {
 /**
  * @typedef {object} CommandOutcome
  * @property {boolean} handled - True when a known command was dispatched
- * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | undo | resume-list | resume | model-list | model-pick | edit | find | copy | plan | diff | doctor | mouse
+ * @property {string} effect - none | quit | clear | start-run | cancel-run | compact | continue | undo | resume-list | resume | model-list | model-pick | edit | find | copy | plan | diff | doctor | mouse
  * @property {string} [prompt] - Prompt to (re-)run, for effect start-run
  * @property {number} [number] - The listed item, for effect resume or model-pick
  * @property {string} [filter] - Substring filter, for effect model-list
@@ -86,6 +86,11 @@ export const COMMANDS = [
     names: ['compact'],
     summary: 'compress the conversation and continue',
     run: cmdCompact,
+  },
+  {
+    names: ['continue'],
+    summary: 'resume a turn that hit the tool-turn limit',
+    run: cmdContinue,
   },
   {
     names: ['clear', 'new'],
@@ -224,9 +229,10 @@ export function parseCommand(input) {
  * Pure: used by tui-render.mjs to draw the hint area.
  * @param {string} input - The current input-box contents
  * @param {string[]} [skills] - Workspace skill names
+ * @param {{ continuable?: boolean }} [options]
  * @returns {string[]} Matching names, without the leading slash
  */
-export function matchCommands(input, skills = []) {
+export function matchCommands(input, skills = [], options = {}) {
   const text = input || '';
   if (!text.startsWith('/') || /\s/.test(text)) {
     return [];
@@ -235,6 +241,9 @@ export function matchCommands(input, skills = []) {
   const prefix = typed.toLowerCase();
   const out = [];
   for (const def of COMMANDS) {
+    if (def.names[0] === 'continue' && !options.continuable) {
+      continue;
+    }
     if (def.names[0].startsWith(prefix)) {
       out.push(def.names[0]);
     }
@@ -256,10 +265,11 @@ export function matchCommands(input, skills = []) {
  * unchanged. Pure, like matchCommands.
  * @param {string} input - The current input-box contents
  * @param {string[]} [skills] - Workspace skill names
+ * @param {{ continuable?: boolean }} [options]
  * @returns {string} The completed input
  */
-export function completeCommand(input, skills = []) {
-  const matches = matchCommands(input, skills);
+export function completeCommand(input, skills = [], options = {}) {
+  const matches = matchCommands(input, skills, options);
   if (matches.length === 0) {
     return input;
   }
@@ -343,11 +353,33 @@ function cmdCompact(state) {
   return { effect: 'compact' };
 }
 
+function cmdContinue(state, arg) {
+  if (state.running) {
+    return rejectWhileBusy(state, '/continue');
+  }
+  if (arg) {
+    note(
+      state,
+      'usage: /continue (no arguments) · use /resume to load an earlier conversation, or type a prompt to steer the model',
+    );
+    return { effect: 'none' };
+  }
+  if (!state.continuable) {
+    note(
+      state,
+      '/continue is only available after a turn stops at the turn limit',
+    );
+    return { effect: 'none' };
+  }
+  return { effect: 'continue' };
+}
+
 function cmdClear(state, _arg, session) {
   if (state.running) {
     return rejectWhileBusy(state, '/clear');
   }
   session.messages = [];
+  state.continuable = false;
   resetContextTokens(state);
   note(state, 'conversation cleared; the next prompt starts fresh');
   return { effect: 'clear' };

@@ -58,6 +58,11 @@ inputs:
   priorMessages:
     type: array
     description: Messages from a prior run for continuation
+  continueTurn:
+    type: boolean
+    description: >
+      When true, resume priorMessages directly in runToolLoop without running
+      SessionStart hooks or appending a user message (specs/tui-continue.yaml)
 
 outputs:
   response:
@@ -296,6 +301,11 @@ constraints:
     83-minute run its last green phase (specs/loop.yaml, BACKLOG #12). Omitted
     by every other front-end, so a plain `kodr build` carries no such section.
   - Workspace instructions (KODR.md/AGENTS.md) over their size cap (default 8,000 characters -- KODR_INSTRUCTIONS_SIZE_CAP, or the instructionsSizeCap option) produce a notice instead of silent truncation, the same signal MEMORY.md has -- the full file is still loaded into the prompt either way
+  - >
+    When continueTurn is true, run() requires non-empty non-system
+    priorMessages (returning stoppedReason "error" without calling the model
+    when missing), skips SessionStart hooks and user-message append, and enters
+    runToolLoop directly with a fresh maxToolTurns allowance (specs/tui-continue.yaml)
   - Verification runs when a test command is set and the workspace was touched (files written or a command run)
   - A "complete" stop where the workspace was never touched sets noOpCompletion and emits a one-line stderr notice, so a genuine no-op (nothing to do) and a derailed run that quietly did nothing both stay visible instead of looking like an ordinary success
   - Healing only attempted when verification fails
@@ -405,6 +415,9 @@ tests:
     - tolerates malformed argument JSON and model-invented tool names
     - a throwing tool implementation becomes an error result and dispatch does not reject
     - carries a provider's usage.cost through to the run result and saved record
+    - run() with continueTurn resumes priorMessages without appending a user message or running SessionStart hooks
+    - run() with continueTurn and no non-system priorMessages returns an error result without calling the model
+    - run() with continueTurn carries priorFilesChanged through to verification when no new writes happen
   eval:
     - end-to-end run produces file changes on a simple task
     - tool loop terminates within turn limit

@@ -209,7 +209,7 @@ export async function listConversations(runsDir, options = {}) {
 /**
  * A run record's conversation, or null when it can't be read.
  * @param {string} path
- * @returns {Promise<{ path: string, timestamp: string, messages: any[] }|null>}
+ * @returns {Promise<{ path: string, timestamp: string, messages: any[], stoppedReason: string|null, filesChanged: string[] }|null>}
  */
 export async function loadConversation(path) {
   try {
@@ -220,7 +220,21 @@ export async function loadConversation(path) {
     const messages = sanitizePriorMessages(
       data.messages.filter((message) => message?.role !== 'system'),
     );
-    return { path, timestamp: String(data.timestamp || ''), messages };
+    let stoppedReason = null;
+    if (typeof data.stoppedReason === 'string') {
+      stoppedReason = data.stoppedReason;
+    }
+    let filesChanged = [];
+    if (Array.isArray(data.filesChanged)) {
+      filesChanged = data.filesChanged;
+    }
+    return {
+      path,
+      timestamp: String(data.timestamp || ''),
+      messages,
+      stoppedReason,
+      filesChanged,
+    };
   } catch {
     return null;
   }

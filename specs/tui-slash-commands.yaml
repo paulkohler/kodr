@@ -71,8 +71,9 @@ outputs:
     description: >
       What the dispatch asks the shell to do: none (state-only, just redraw),
       quit, clear (drop the continuation), start-run (re-run a prompt), cancel-run
-      (abort the in-flight run), compact, undo, resume-list, resume, model-list,
-      model-pick, edit, find, copy, plan, diff, doctor, or mouse.
+      (abort the in-flight run), compact, continue (resume after tool-limit),
+      undo, resume-list, resume, model-list, model-pick, edit, find, copy, plan,
+      diff, doctor, or mouse.
   prompt:
     type: string
     description: For effect start-run, the prompt to (re-)run. Absent otherwise.
@@ -94,7 +95,7 @@ constraints:
   - >
     A recognized command is dispatched immediately, even while a run is active
     (it is a session command, not a queued follow-up). Config commands that
-    would corrupt an in-flight run (/compact, /clear, /retry, /undo, /resume, /model, /edit, /test) are
+    would corrupt an in-flight run (/compact, /continue, /clear, /retry, /undo, /resume, /model, /edit, /test) are
     rejected with a notice while busy; view/inspection and /stop work mid-run.
   - >
     A dispatched command echoes its own `>`-prefixed line into scrollback, like
@@ -108,6 +109,12 @@ constraints:
     "/compact: compress the conversation into a summary and continue. Effect
     compact -- the shell runs a /compact turn (the harness intercept). Rejected
     while busy."
+  - >
+    "/continue: resume a turn that stopped at the tool-turn limit without
+    sending a new user message (specs/tui-continue.yaml). Effect continue when
+    idle with state.continuable true and no arguments; notice with effect none
+    otherwise. Rejected while busy. Suggested by matchCommands/completeCommand
+    only when continuable is true."
   - >
     "/clear (/new): drop the continuation so the next prompt starts a fresh
     conversation (session.messages cleared, shell drops priorMessages). Effect
@@ -272,6 +279,7 @@ tests:
     - /find returns effect=find with optional query both idle and while a run is active
     - /plan returns the plan effect
     - /compact returns effect=compact when idle
+    - /continue returns effect=continue when idle and continuable, and a notice otherwise
     - /quit returns effect=quit
     - matchCommands returns every primary name for a bare slash
     - matchCommands narrows to the primary names sharing the typed prefix, case-insensitively

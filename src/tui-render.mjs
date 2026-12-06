@@ -477,7 +477,9 @@ function hintLines(state, cols, maxRows) {
       );
     }
   }
-  const matches = matchCommands(state.input, state.skills);
+  const matches = matchCommands(state.input, state.skills, {
+    continuable: state.continuable,
+  });
   if (matches.length > 0) {
     return suggestionRows(
       matches.map((name) => `/${name}`),
@@ -487,10 +489,13 @@ function hintLines(state, cols, maxRows) {
     );
   }
   // While running, Esc stops the run (specs/tui-esc-interrupt.yaml) and
-  // Enter only queues, so the stop key takes the first slot.
+  // Enter only queues, so the stop key takes the first slot. When idle after
+  // a turn-limit stop, lead with /continue (specs/tui-continue.yaml).
   let first = 'enter: send';
   if (state.running) {
     first = 'esc: stop';
+  } else if (state.continuable) {
+    first = '/continue: keep going · enter: send';
   }
   // Ctrl+O's expanded view says how to leave it (specs/tui-tool-output.yaml).
   if (state.expanded) {
