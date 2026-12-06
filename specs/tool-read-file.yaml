@@ -39,6 +39,12 @@ outputs:
   truncated:
     type: boolean
     description: Whether the returned content was cut at the character cap
+  fitsInOneRead:
+    type: boolean
+    description: >
+      True on a partial ranged read when the entire file fits within
+      maxReadChars (so the model knows it can read the whole file without
+      offset/limit instead of paging in small slices)
   note:
     type: string
     description: Paging hint when content was truncated
@@ -62,7 +68,17 @@ constraints:
     an offset past the end of the file is an error naming the file's length
   - A small full-file read keeps the plain { content } result shape
   - >
-    The execute() return shape is unchanged. The tool loop serializes a
+    The tool description names the 50,000-character default full-read capacity
+    and instructs callers to omit offset/limit for ordinary files, reserving
+    ranged reads for large files or paging after truncation
+  - >
+    The execute() return shape is unchanged for full reads. On a partial ranged
+    read (returned lines fewer than totalLines) where the entire file fits
+    within maxReadChars, execute() sets fitsInOneRead: true so the tool loop
+    formats the metadata header as "lines N-M of T (entire file fits in one
+    read_file call without offset/limit)"; when the full file exceeds
+    maxReadChars or the range already covers every line, fitsInOneRead is
+    omitted and the header stays "lines N-M of T". The tool loop serializes a
     successful read for the model as the file text itself, not
     JSON.stringify({ content }): wrapping the bytes in JSON double-escapes
     backslashes and quotes, so a later edit_file old_string copied from the
@@ -97,10 +113,12 @@ tests:
     - rejects an offset past the end of the file
     - truncates an oversized full read at a line boundary with a paging note
     - a ranged read under the character cap is not marked truncated
+    - a partial ranged read sets fitsInOneRead when the full file fits under maxReadChars, and omits it when the range covers the whole file or the full file exceeds maxReadChars
     - the byte and character caps are overridable via context options
     - a successful full read_file is appended as the file text, not JSON
     - a read_file of text with backslashes and quotes is byte-identical in the tool message
     - a ranged or truncated read_file prefixes a metadata line, then the text
+    - a ranged read_file with fitsInOneRead appends the full-read hint to the metadata line
     - a read_file error is still JSON { error }
     - a successful read_file with hookFeedback appends it after the file text
   eval:

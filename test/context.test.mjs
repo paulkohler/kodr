@@ -217,6 +217,16 @@ describe('buildSystemPrompt', () => {
     );
   });
 
+  it('instructs reading ordinary files in full with read_file instead of micro-paging', async () => {
+    const prompt = await buildSystemPrompt(tmpDir);
+    assert.ok(
+      prompt.includes('Read files in full by passing only path to read_file'),
+    );
+    assert.ok(
+      prompt.includes('never page through a small file in tiny slices'),
+    );
+  });
+
   it('carries run_command conduct rules', async () => {
     const prompt = await buildSystemPrompt(tmpDir);
     assert.ok(prompt.includes('run_command rules:'));

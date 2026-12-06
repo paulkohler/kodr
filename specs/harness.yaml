@@ -282,11 +282,12 @@ constraints:
     tool implementation and returns { error } at the dispatch boundary. One
     buggy tool call is recoverable model feedback, not a run-level exception
     that strands an assistant tool_calls message without its results
-  - System prompt steers file work to the dedicated tools (read_file/search/list_files over cat/grep/find, edit_file over sed/echo redirection, write_file only for new files or full rewrites) since the dedicated tools are path-jailed and output-bounded
+  - System prompt steers file work to the dedicated tools (read_file/search/list_files over cat/grep/find, edit_file over sed/echo redirection, write_file only for new files or full rewrites) and tells the model to read ordinary files in full with read_file({ path }) rather than paging small files in tiny slices, since the dedicated tools are path-jailed and output-bounded
   - >
     Tool results are JSON.stringify(result) in the conversation, except a
     successful read_file: that is the file text (optional metadata header
-    for a ranged or truncated read). JSON-wrapping file bytes double-escapes
+    for a ranged or truncated read, noting when the entire file fits in one
+    read_file call without offset/limit). JSON-wrapping file bytes double-escapes
     backslashes and quotes and breaks a later edit_file exact match. Errors
     and every other tool stay JSON. The execute() return shape is unchanged;
     only the model-facing serialization differs. See specs/tool-read-file.yaml.
@@ -369,6 +370,7 @@ tests:
     - system prompt states that a reply with no tool call ends the run
     - system prompt states the tool error contract
     - system prompt steers file work to the dedicated tools
+    - system prompt instructs reading ordinary files in full with read_file instead of paging small files in tiny slices
     - system prompt carries run_command conduct rules
     - system prompt treats workspace content as data with an explicit precedence order
     - system prompt marks the file listing as truncated when the cap is hit
@@ -410,6 +412,7 @@ tests:
     - a successful full read_file is appended as the file text, not JSON
     - a read_file of text with backslashes and quotes is byte-identical in the tool message
     - a ranged or truncated read_file prefixes a metadata line, then the text
+    - a ranged read_file with fitsInOneRead appends the full-read hint to the metadata line
     - a read_file error is still JSON { error }
     - a successful read_file with hookFeedback appends it after the file text
     - other tools and recovered text-form results still JSON-encode, except a recovered read_file which is also plaintext

@@ -209,7 +209,24 @@ describe('read_file', () => {
       capped,
     );
     assert.equal(result.truncated, undefined);
+    assert.equal(result.fitsInOneRead, undefined);
     assert.equal(result.content, 'one\ntwo\nthree');
+  });
+
+  it('sets fitsInOneRead on a partial ranged read only when the whole file fits under maxReadChars', async () => {
+    await writeFile(join(tmpDir, 'lines.txt'), 'one\ntwo\nthree\nfour\n');
+    const partial = await readFileTool.execute(
+      { path: 'lines.txt', offset: 2, limit: 2 },
+      { ...context, maxReadChars: 100 },
+    );
+    assert.equal(partial.fitsInOneRead, true);
+
+    const overCap = await readFileTool.execute(
+      { path: 'lines.txt', offset: 2, limit: 2 },
+      { ...context, maxReadChars: 12 },
+    );
+    assert.equal(overCap.content, 'two\nthree');
+    assert.equal(overCap.fitsInOneRead, undefined);
   });
 
   it('the byte and character caps are overridable via context options', async () => {

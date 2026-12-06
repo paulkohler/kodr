@@ -57,7 +57,7 @@ export default {
   definition: {
     name: 'read_file',
     description:
-      'Read the contents of a file. Path is relative to the workspace root. Optionally pass offset (1-based start line) and limit (line count) to read a range; long files are returned truncated with a note, so page through them with offset/limit. Returns an error for binary files.',
+      'Read the contents of a file (relative to the workspace root). Omit offset and limit to read the whole file in one call (up to 50,000 characters by default). Pass offset (1-based start line) and limit (line count) only for large files or after a truncated read -- do not page small files in tiny slices. Returns an error for binary files.',
     parameters: {
       type: 'object',
       properties: {
@@ -218,6 +218,15 @@ function sliceRead(content, offset, limit, charCap) {
   const slice = allLines.slice(start - 1, start - 1 + count).join('\n');
   const returned = Math.min(count, total - start + 1);
   if (slice.length <= charCap) {
+    if (returned < total && content.length <= charCap) {
+      return {
+        content: slice,
+        offset: start,
+        lines: returned,
+        totalLines: total,
+        fitsInOneRead: true,
+      };
+    }
     return {
       content: slice,
       offset: start,

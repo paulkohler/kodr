@@ -713,6 +713,20 @@ describe('formatToolResultForModel', () => {
     assert.equal(out, 'lines 2-3 of 5\n\ntwo\nthree');
   });
 
+  it('a ranged read_file with fitsInOneRead appends the full-read hint to the metadata line', () => {
+    const out = formatToolResultForModel('read_file', {
+      content: 'two\nthree',
+      offset: 2,
+      lines: 2,
+      totalLines: 5,
+      fitsInOneRead: true,
+    });
+    assert.equal(
+      out,
+      'lines 2-3 of 5 (entire file fits in one read_file call without offset/limit)\n\ntwo\nthree',
+    );
+  });
+
   it('a truncated read_file prefixes the paging note, then the text', () => {
     const out = formatToolResultForModel('read_file', {
       content: 'line-1\nline-2',
@@ -839,6 +853,28 @@ describe('executeNativeToolCalls (untrusted model output)', () => {
   it('a ranged read_file prefixes a metadata line, then the text', async () => {
     await writeFile(join(tmpDir, 'lines.txt'), 'one\ntwo\nthree\nfour\n');
     const registry = createToolRegistry(tmpDir);
+    const messages = [];
+    await executeNativeToolCalls(
+      nativeToolMessage([
+        {
+          name: 'read_file',
+          arguments: '{"path":"lines.txt","offset":2,"limit":2}',
+        },
+      ]),
+      registry,
+      messages,
+      createNullReporter(),
+    );
+
+    assert.equal(
+      messages[0].content,
+      'lines 2-3 of 4 (entire file fits in one read_file call without offset/limit)\n\ntwo\nthree',
+    );
+  });
+
+  it('a ranged read_file on a file larger than maxReadChars keeps the bare metadata line', async () => {
+    await writeFile(join(tmpDir, 'lines.txt'), 'one\ntwo\nthree\nfour\n');
+    const registry = createToolRegistry(tmpDir, { maxReadChars: 12 });
     const messages = [];
     await executeNativeToolCalls(
       nativeToolMessage([

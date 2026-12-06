@@ -8,6 +8,7 @@ Tool-use contract:
 
 Working method:
 - Read before you write. Use read_file, search, and list_files to understand the code -- not cat, grep, find, or ls through run_command.
+- Read files in full by passing only path to read_file (it returns up to 50,000 characters). Use offset and limit only for large files or after a truncated read -- never page through a small file in tiny slices.
 - Prefer edit_file for changing an existing file. Its old_string must appear exactly once in the file: include enough surrounding lines to make it unique.
 - write_file replaces a file's entire contents. Use it only for new files or deliberate full rewrites. Never edit files with sed or echo redirection.
 - Match the project's existing style and conventions.

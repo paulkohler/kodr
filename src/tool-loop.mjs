@@ -876,7 +876,7 @@ function joinWithBlankLine(left, right) {
 }
 
 /**
- * @param {{ note?: string, offset?: number, lines?: number, totalLines?: number }} result
+ * @param {{ note?: string, offset?: number, lines?: number, totalLines?: number, fitsInOneRead?: boolean }} result
  * @returns {string|null}
  */
 function readFileResultHeader(result) {
@@ -887,6 +887,9 @@ function readFileResultHeader(result) {
     return null;
   }
   const last = result.offset + result.lines - 1;
+  if (result.fitsInOneRead) {
+    return `lines ${result.offset}-${last} of ${result.totalLines} (entire file fits in one read_file call without offset/limit)`;
+  }
   return `lines ${result.offset}-${last} of ${result.totalLines}`;
 }
 
