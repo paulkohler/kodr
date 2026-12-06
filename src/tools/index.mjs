@@ -67,6 +67,10 @@ const VISION_TOOLS = [viewImage];
  *   read_file result returns into the conversation (also KODR_MAX_READ_CHARS;
  *   default 50000) -- over it, the read is truncated at a line boundary with
  *   a paging note
+ * @param {number} [options.minRangedReadLines] - Smallest ranged read_file
+ *   slice honored when the whole file fits under maxReadChars; smaller slices
+ *   return the entire file (also KODR_MIN_RANGED_READ_LINES; default 200,
+ *   0 = always honor the range)
  * @param {import('./backend.mjs').ToolBackend} [options.backend] - Filesystem/exec
  *   backend for the file and command tools (see specs/acp.yaml). Defaults to the
  *   local, in-process backend; the ACP front-end injects one that delegates
@@ -90,6 +94,7 @@ const VISION_TOOLS = [viewImage];
  * @property {number} [maxImageBytes]
  * @property {number} [maxReadBytes]
  * @property {number} [maxReadChars]
+ * @property {number} [minRangedReadLines]
  * @property {import('./backend.mjs').ToolBackend} backend
  * @property {(path: string) => void} trackWrite
  * @property {() => void} trackCommand
@@ -111,6 +116,7 @@ export function createToolRegistry(cwd, options = {}) {
     maxImageBytes: options.maxImageBytes,
     maxReadBytes: options.maxReadBytes,
     maxReadChars: options.maxReadChars,
+    minRangedReadLines: options.minRangedReadLines,
     backend: options.backend ?? localBackend,
     trackWrite(path) {
       if (!filesChanged.includes(path)) {
