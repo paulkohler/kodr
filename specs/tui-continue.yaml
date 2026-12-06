@@ -1,0 +1,189 @@
+name: tui-continue
+status: proposed
+
+description: >
+  `/continue` in the TUI resumes a turn that hit the tool-turn ceiling
+  (`stoppedReason === "tool-limit"`, printed as `note stopped after 50 tool
+  turns`) without sending a new user message for the LLM to interpret. When
+  `runToolLoop` hits `maxToolTurns`, it has already finished executing the
+  final turn's tool calls and appended their `tool` results (or a
+  truncation/empty/looped nudge or post-turn compaction) to `messages` -- the
+  exact mid-loop message shape turn 51 would have sent had the ceiling been
+  higher. Today the only way to keep going in the TUI is typing a follow-up
+  prompt such as "keep going", which appends a synthetic `{ role: "user",
+  content: "keep going" }` after the tool results: the model has to interpret a
+  human interruption mid-loop, `/retry`'s `session.lastPrompt` is overwritten
+  with "keep going", `/resume` lists "keep going" as the last prompt, and
+  `/undo` loses the first segment's file changes if the continuation segment
+  finishes without further edits. `/continue` resumes the stopped loop
+  internally for another `maxToolTurns` allowance with no new `user` message.
+
+approach: >
+  `run()` takes an explicit boolean `options.continueTurn` flag rather than
+  intercepting a magic `"/continue"` prompt string inside `run()`. As
+  specs/tui-slash-commands.yaml notes, `/compact`'s `run()` string intercept
+  was a historical accident rather than a TUI design pattern. A boolean
+  `continueTurn` option follows AGENTS.md's boolean-flags rule, cannot collide
+  with a literal CLI prompt, and cleanly separates "rebuild a fresh system
+  prompt + `priorMessages`, skip `SessionStart` hooks and user-message append,
+  and enter `runToolLoop` directly" from normal prompt submission.
+
+inputs:
+  continueTurn:
+    type: boolean
+    required: false
+    description: >
+      options.continueTurn on run(prompt, options) (default false). When true,
+      run() resumes priorMessages directly in runToolLoop without running
+      SessionStart hooks or appending a user message; prompt is recorded in
+      metadata.prompt only ("/continue" from the TUI).
+  continuable:
+    type: boolean
+    required: false
+    description: >
+      state.continuable on TuiState (default false), forwarded to matchCommands
+      and completeCommand. True only when the active conversation's latest
+      model turn stopped with stoppedReason "tool-limit".
+
+outputs:
+  effect:
+    type: string
+    description: >
+      dispatchCommand returns effect "continue" when /continue is submitted
+      while idle with state.continuable true and no arguments; effect "none"
+      with a notice otherwise.
+
+constraints:
+  - >
+    Availability gate (`state.continuable`): true only when the conversation's
+    latest model turn ended with `stoppedReason === "tool-limit"` -- either
+    from the turn that just stopped in the TUI, or from a saved run loaded via
+    `kodr tui --continue <ref>` or `/resume <n>` whose saved `stoppedReason` is
+    `"tool-limit"`. Starts false otherwise.
+  - >
+    Other stop reasons (`"complete"`, `"cancelled"`, `"stuck"`,
+    `"empty-response"`, `"output-loop"`, `"budget-exceeded"`,
+    `"cost-exceeded"`, `"error"`) set `state.continuable` to false: `"complete"`
+    ends in an assistant text answer (where sending another chat request with
+    no user or tool message is rejected by strict providers or triggers runaway
+    continuation), `"cancelled"` was an explicit operator stop, and loop-breaker
+    stops (`"stuck"`, `"empty-response"`, `"output-loop"`) already exhausted
+    their retry guards and need user steering rather than blind replay.
+  - >
+    Inspection, session-config, and shell actions between turns (`/context`,
+    `/cost`, `/diff`, `/history`, `/copy`, `/find`, `/help`, `/provider`,
+    `/doctor`, `/mouse`, `/notify`, `/approve`, `/test`, `/model`, `/plan`,
+    `/edit`, and `!` / `!!` shell commands) leave `state.continuable` intact,
+    so checking `/context` or `/diff` after a turn stop does not forfeit
+    `/continue`.
+  - >
+    Manual `/compact` preserves `state.continuable` when compaction succeeds
+    (and leaves it unchanged on error), because `compactMessages` replaces the
+    history with the same `<session-summary>` + `<recent-tool-state>` user
+    message `maybeCompact` produces mid-loop -- allowing `/compact` followed by
+    `/continue` when a turn stops near the context limit.
+  - >
+    Starting a new prompt, starting `/continue` itself, `/clear` (`/new`),
+    `/retry`, switching conversations via `/resume <n>` (unless that record
+    stopped on `"tool-limit"`), or applying `/undo` clears `state.continuable`
+    to false. If a `/continue` run hits `"tool-limit"` again,
+    `state.continuable` becomes true again.
+  - >
+    `dispatchCommand` always recognizes `/continue` (`handled: true`,
+    case-insensitive, echoed once as `› /continue` into scrollback) even when
+    `state.continuable` is false, so typing `/continue` when unavailable never
+    leaks the literal string `"/continue"` to the LLM as a prompt.
+  - >
+    While a turn or `!` command is active (`state.running`), `/continue` is
+    rejected with `/continue is unavailable while a run is active` and
+    `effect: "none"`. With any argument (e.g. `/continue last` or `/continue
+    fix cli.mjs`), it prints a usage notice pointing to `/resume` (for loading
+    an earlier conversation) and plain prompts (for steering the model) and
+    returns `effect: "none"`. When idle with `state.continuable === false`, it
+    prints a notice that `/continue` is only available after a turn stops at
+    the turn limit, returning `effect: "none"`.
+  - >
+    `matchCommands` and `completeCommand` include `continue` only when
+    `continuable` is true, so `/` suggestions and Tab completion advertise
+    `/continue` only after a turn-limit stop, keeping `/con` + Tab completing
+    `/context ` during normal turns. A workspace skill named `continue` remains
+    shadowed in `BY_NAME` regardless. `/help` always lists `/continue` with a
+    summary noting it applies after a turn-limit stop.
+  - >
+    When idle and `state.continuable` is true, the static hint row leads with
+    `/continue: keep going` ahead of `enter: send`, and the TUI appends a dim
+    `↳ /continue to keep going` line after each `"tool-limit"` stop. Turn-stop
+    notices (`formatStopReason` outputs such as `stopped after 50 tool turns`)
+    are turn outcomes rather than startup banners and are never suppressed by
+    `noteOnce` when a session hits the turn limit more than once.
+  - >
+    When `options.continueTurn === true`, `run()` requires non-empty non-system
+    `priorMessages` (returning an error `RunResult` with `stoppedReason:
+    "error"` and no model call when missing), assembles a fresh system prompt
+    from current workspace state, appends `priorMessages` (excluding system),
+    skips `SessionStart` hooks and skips appending a `{ role: "user" }` task
+    message, and enters `runToolLoop` directly with a fresh `maxToolTurns`
+    budget (`metadata.prompt` records `prompt`, `"/continue"` in the TUI).
+  - >
+    `/continue` does not consume `heldCommands` (`!cmd` outputs) or `heldNotes`
+    (they stay held for the next user-authored prompt, like `/compact`, since
+    delivering them requires a `user` message), and does not overwrite
+    `session.lastPrompt` (so `/retry` still re-runs the original task prompt
+    fresh). It runs in the current `state.planMode` (`readOnly:
+    state.planMode`).
+  - >
+    Across `/continue` segments of a turn, the TUI forwards accumulated
+    `priorFilesChanged` into `run()` so when the turn finally reaches
+    `stoppedReason === "complete"` -- even if the final segment made no further
+    edits -- `tools.filesChanged()` retains every file changed in earlier
+    segments, running Stop-hook verification (`--test`), `--review-model`, and
+    `--raw-then-fix-commits` instead of misreporting `noOpCompletion`. Each
+    `/continue` segment snapshots before itself to print that segment's own
+    `changed ...` line, while `/undo`'s target is computed against the original
+    prompt's pre-turn git snapshot and accumulated changed files so `/undo`
+    reverts the whole multi-segment turn.
+
+tests:
+  unit:
+    - >
+      run() with continueTurn resumes priorMessages in runToolLoop without
+      appending a user message or running SessionStart hooks
+    - >
+      run() with continueTurn and no non-system priorMessages returns an error
+      result without calling the model
+    - >
+      run() with continueTurn carries priorFilesChanged through to verification
+      when the continuation completes with no new writes
+    - >
+      matchCommands and completeCommand omit continue by default and include it
+      when continuable is true
+    - a workspace skill named continue is still shadowed when continuable is false
+    - >
+      /continue returns effect=continue when idle and continuable, and a notice
+      when not continuable, given arguments, or while a run is active
+    - /help lists /continue
+    - >
+      renderFrame leads the static hint with /continue: keep going when idle
+      and continuable
+    - >
+      the tui reporter reprints a repeated turn-stop notice across multiple
+      stops in one session
+    - >
+      hitting the turn limit in the running TUI enables /continue, /context
+      leaves it enabled, and /continue finishes the turn without a new user
+      message while keeping lastPrompt and full-turn /undo
+    - starting the TUI or /resume on a saved tool-limit run enables /continue
+
+deliverables:
+  - src/harness.mjs (options.continueTurn)
+  - src/tui-state.mjs (state.continuable)
+  - src/tui-commands.mjs (/continue dispatch, conditional matchCommands / completeCommand)
+  - src/tui-render.mjs (/continue hint)
+  - src/tui-reporter.mjs (non-deduplicated stop notices)
+  - >
+    src/tui.mjs (continuable lifecycle, priorFilesChanged, multi-segment undo
+    snapshot, --continue / /resume seeding)
+  - src/cli.mjs and src/tui-resume.mjs (surface stoppedReason / filesChanged for resumed conversations)
+  - specs/tui-slash-commands.yaml and specs/harness.yaml (sync once implemented)
+  - test/harness.test.mjs, test/tui-commands.test.mjs, test/tui-render.test.mjs, test/tui-driver.test.mjs
+  - docs/tui.md
